@@ -2,7 +2,7 @@
 Contributors: voucherly
 Tags: voucherly, meal vouchers, buoni pasto, welfare, payments
 Requires at least: 6.5
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.4.0
 License: GPLv3
@@ -72,6 +72,7 @@ Yes, through the `voucherly_payment_line` filter. It receives the `VoucherlyApi\
 * New "Categories excluded from meal vouchers" setting: products in these categories are always sent as non-food
 * New voucherly_payment_line filter to adjust the order lines sent to Voucherly
 * Update voucherly/voucherly-php-sdk to 2.1.0
+* Tested up to WordPress 7.2
 
 = 1.3.0 =
 * Requires WordPress 6.5 or later and PHP 7.4 or later, tested up to WordPress 7.1

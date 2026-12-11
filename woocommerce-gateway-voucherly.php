@@ -13,7 +13,6 @@ use Automattic\WooCommerce\Utilities\FeaturesUtil;
  * Requires Plugins: woocommerce
  * Requires at least: 6.5
  * Requires PHP: 7.4
- * Tested up to: 7.1
  * Text Domain: voucherly
  * Domain Path: /languages/
  * License: GPLv3 or later
