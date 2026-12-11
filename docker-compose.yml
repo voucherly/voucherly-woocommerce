@@ -39,6 +39,8 @@ services:
       WORDPRESS_CONFIG_EXTRA: |
         define('WP_DEBUG_LOG', true);
         define('WP_DEBUG_DISPLAY', false);
+        // The Italian translations of WooCommerce no longer fit in the 128M that WP-CLI starts with.
+        define('WP_MEMORY_LIMIT', '512M');
         define('WP_ENVIRONMENT_TYPE', 'local');
         if (!empty($$_SERVER['HTTP_HOST'])) {
             define('WP_HOME', (!empty($$_SERVER['HTTPS']) ? 'https' : 'http').'://'.$$_SERVER['HTTP_HOST']);
