@@ -74,7 +74,7 @@ JavaScript source lives in `resources/js/frontend/` and is built via webpack (`@
 
 ### SDK Integration
 
-The plugin depends on `voucherly/voucherly-php-sdk` (^2.0) via Composer. Every call goes through a `VoucherlyApi\VoucherlyClient` instance: `voucherly::getVoucherlyClient()` creates it on first use with the sandbox or live key and the telemetry headers, and every method of the gateway reuses it. The client is created lazily because it rejects an empty key, which is the state of a fresh install. A key typed in the settings is verified with a second client (`isApiKeyValid()`), where an `ApiException` with status 401 means an invalid key.
+The plugin depends on `voucherly/voucherly-php-sdk` (^2.1) via Composer. Every call goes through a `VoucherlyApi\VoucherlyClient` instance: `voucherly::getVoucherlyClient()` creates it on first use with the sandbox or live key and the telemetry headers, and every method of the gateway reuses it. The client is created lazily because it rejects an empty key, which is the state of a fresh install. A key typed in the settings is verified with a second client (`isApiKeyValid()`), where an `ApiException` with status 401 means an invalid key.
 
 Key namespaces: `VoucherlyApi\VoucherlyClient`, `VoucherlyApi\Request\*` (request bodies and list parameters), `VoucherlyApi\Model\*` (responses), `VoucherlyApi\Enum\*` (string constants such as `PaymentStatus`, `PaymentMode`, `LineType`), `VoucherlyApi\Exception\*` (`ApiException` for HTTP errors, `ConnectionException` for network errors and timeouts).
 

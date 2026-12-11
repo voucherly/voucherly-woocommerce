@@ -9,7 +9,7 @@
         }
     ],
     "require": {
-        "voucherly/voucherly-php-sdk": "^2.0"
+        "voucherly/voucherly-php-sdk": "^2.1"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "~3.68.5"
