@@ -5,9 +5,10 @@ use VoucherlyApi\Enum\PaymentMode;
 use VoucherlyApi\Enum\PaymentStatus;
 use VoucherlyApi\Exception\ApiException;
 use VoucherlyApi\Model\Payment;
-use VoucherlyApi\Model\PaymentDiscount;
 use VoucherlyApi\Request\CreatePaymentRequest;
+use VoucherlyApi\Request\CreatePaymentRequestCustomer;
 use VoucherlyApi\Request\ListCustomerPaymentMethodParams;
+use VoucherlyApi\Request\PaymentDiscountRequest;
 use VoucherlyApi\Request\PaymentLineRequest;
 use VoucherlyApi\Request\PaymentLineRequestProduct;
 use VoucherlyApi\VoucherlyClient;
@@ -922,9 +923,11 @@ class voucherly extends WC_Payment_Gateway
             $request->customerId = $voucherlyCustomerId;
         }
 
-        $request->customerFirstName = $order->get_billing_first_name();
-        $request->customerLastName = $order->get_billing_last_name();
-        $request->customerEmail = $order->get_billing_email();
+        $customer = new CreatePaymentRequestCustomer();
+        $customer->firstName = $order->get_billing_first_name();
+        $customer->lastName = $order->get_billing_last_name();
+        $customer->email = $order->get_billing_email();
+        $request->customer = $customer;
 
         $apiUrl = WC()->api_request_url('WC_Gateway_Voucherly');
 
@@ -1038,7 +1041,7 @@ class voucherly extends WC_Payment_Gateway
             $coupon = new WC_Coupon($coupon_code);
             $discountAmount = WC()->cart->get_coupon_discount_amount($coupon_code, false);
 
-            $discount = new PaymentDiscount();
+            $discount = new PaymentDiscountRequest();
             $discount->discountName = $coupon->get_code();
             $discount->discountDescription = $coupon->get_description();
             $discount->amount = round($discountAmount * 100);
