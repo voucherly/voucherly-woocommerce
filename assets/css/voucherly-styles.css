@@ -22,6 +22,87 @@
     padding: 0.25rem !important;
 }
 
+.voucherly_row_icons {
+    float: right;
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: .25rem;
+    max-width: 60%;
+}
+
+.voucherly-wallet {
+    width: 100%;
+    clear: both;
+}
+
+.voucherly-wallet.is-disabled {
+    opacity: .5;
+    pointer-events: none;
+}
+
+.voucherly-cancel-notice {
+    width: 100%;
+    margin: 0 0 16px;
+    text-align: left;
+}
+
+.voucherly_row_label {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.voucherly_row_title {
+    display: flex;
+    flex-direction: column;
+}
+
+.voucherly_row_note {
+    display: block;
+    font-size: .8em;
+    opacity: .75;
+}
+
+.voucherly_row_label .voucherly_row_icons {
+    float: none;
+}
+
+.voucherly_row_label .voucherly_icon {
+    background: white !important;
+    padding: 0.25rem !important;
+}
+
+li.wc_payment_method[class*="payment_method_voucherly_"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: .5em;
+}
+
+li.wc_payment_method[class*="payment_method_voucherly_"] > label {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+li.wc_payment_method[class*="payment_method_voucherly_"] > .payment_box {
+    flex-basis: 100%;
+}
+
+li.wc_payment_method[class*="payment_method_voucherly_"] .voucherly_row_icons {
+    float: none;
+}
+
+li[class*="payment_method_voucherly_"] .voucherly_icon {
+    background: white !important;
+    padding: 0.25rem !important;
+}
+
 .payment_method_voucherly .wc-saved-payment-methods img {
     margin-right: .5rem !important;
 }
@@ -29,3 +110,5 @@
 /* a.about_voucherly {
     font-size: .8em;
 }
+/* Some themes give every div display:block, which overrides the hidden attribute. */
+.voucherly-component[hidden] { display: none !important; }

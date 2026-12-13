@@ -57,10 +57,16 @@ final class Voucherly_Blocks extends AbstractPaymentMethodType
             ];
         $script_url = Voucherly::plugin_url().$script_path;
 
+        $dependencies = $script_asset['dependencies'];
+        if ([] !== Voucherly::getComponentRows()) {
+            voucherly_gateway()->registerComponentScript();
+            $dependencies[] = 'voucherly-js';
+        }
+
         wp_register_script(
             'voucherly-payments-blocks',
             $script_url,
-            $script_asset['dependencies'],
+            $dependencies,
             $script_asset['version'],
             true
         );
@@ -79,14 +85,18 @@ final class Voucherly_Blocks extends AbstractPaymentMethodType
      */
     public function get_payment_method_data()
     {
+        $componentRows = [] !== Voucherly::getComponentRows();
+
         return [
             'title' => $this->get_setting('title') ?: Voucherly::TITLE,
             'description' => $this->get_setting('description', Voucherly::DESCRIPTION),
             'icon' => Voucherly::plugin_url().'/logo.svg',
             'icons' => $this->get_icons(),
             'supports' => array_merge(Voucherly::SUPPORTS, ['tokenization']),
-            'showSavedCards' => true,
+            // With the component rows the single Voucherly row is off, and the component shows the saved cards inside each card row: Blocks would otherwise list them on top and pick one, on a row that cannot pay.
+            'showSavedCards' => !$componentRows,
             'showSaveOption' => false,
+            'component' => $componentRows ? voucherly_gateway()->getComponentSettings() : null,
         ];
     }
 
@@ -96,6 +106,6 @@ final class Voucherly_Blocks extends AbstractPaymentMethodType
             return [];
         }
 
-        return Voucherly::getCheckoutGateways($this->settings['gateways'] ?? null);
+        return Voucherly::getCheckoutGateways(Voucherly::getGatewaysJson());
     }
 }

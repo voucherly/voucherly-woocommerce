@@ -39,13 +39,71 @@ function voucherly_init()
 
     include_once 'voucherly.php';
 
+    require_once __DIR__.'/includes/class-voucherly-gateway-row.php';
+
     // Make the Voucherly gateway available to WC.
     add_filter('woocommerce_payment_gateways', 'voucherly_add_gateway', 15);
     function voucherly_add_gateway($methods)
     {
         $methods[] = 'Voucherly';
 
+        foreach (Voucherly::getComponentRows() as $row) {
+            $methods[] = new Voucherly_Gateway_Row($row);
+        }
+
         return $methods;
+    }
+
+    // The rows keep Voucherly's order, the one of its hosted page, which comes from GET /v1/payment_gateways: the merchant cannot see them in Settings > Payments, so an order saved there would be stale.
+    // They take the place of Voucherly in the saved order, which still decides where Voucherly sits among the other gateways.
+    add_filter('option_woocommerce_gateway_order', 'voucherly_gateway_order');
+    function voucherly_gateway_order($ordering)
+    {
+        $rows = Voucherly::getComponentRows();
+        if (!is_array($ordering) || [] === $rows || !isset($ordering['voucherly'])) {
+            return $ordering;
+        }
+
+        asort($ordering, SORT_NUMERIC);
+        $ids = [];
+        foreach (array_keys($ordering) as $id) {
+            if (0 === strpos((string) $id, 'voucherly_')) {
+                continue;
+            }
+            $ids[] = $id;
+            if ('voucherly' === $id) {
+                foreach ($rows as $row) {
+                    $ids[] = 'voucherly_'.$row->id;
+                }
+            }
+        }
+
+        return array_flip($ids);
+    }
+
+    // WooCommerce also checks this list when the order is placed, so no request can pay the rest with another gateway.
+    add_filter('woocommerce_available_payment_gateways', 'voucherly_available_payment_gateways');
+    function voucherly_available_payment_gateways($gateways)
+    {
+        if (!is_array($gateways) || (is_admin() && !wp_doing_ajax()) || is_checkout_pay_page() || [] === Voucherly::getComponentRows() || !voucherly_gateway()->hasPartialPayment()) {
+            return $gateways;
+        }
+
+        return array_filter($gateways, static function ($gateway) {
+            return 0 === strpos((string) $gateway->id, 'voucherly_');
+        });
+    }
+
+    add_action('wc_ajax_voucherly_payment', 'voucherly_ajax_payment');
+    function voucherly_ajax_payment()
+    {
+        voucherly_gateway()->ajax_payment();
+    }
+
+    add_action('wc_ajax_voucherly_cancel_payment', 'voucherly_ajax_cancel_payment');
+    function voucherly_ajax_cancel_payment()
+    {
+        voucherly_gateway()->ajax_cancel_payment();
     }
 
     // Registers WooCommerce Blocks integration.
@@ -84,6 +142,17 @@ function voucherly_init()
         return $tokens;
     }
 
+    add_filter('woocommerce_payment_methods_list_item', 'voucherly_payment_methods_list_item', 10, 2);
+    function voucherly_payment_methods_list_item($item, $payment_token)
+    {
+        // The component row pays a saved card with Voucherly.submit(), which takes the Voucherly id of the card.
+        if (0 === strpos($payment_token->get_gateway_id(), 'voucherly_')) {
+            $item['method']['voucherlyMethodId'] = $payment_token->get_token();
+        }
+
+        return $item;
+    }
+
     add_action('voucherly_finalize_orders_event', 'voucherly_finalize_orders');
     function voucherly_finalize_orders()
     {
@@ -97,6 +166,11 @@ function voucherly_init()
         $model = new Voucherly();
         $model->update_payment_gateways();
     }
+}
+
+function voucherly_gateway(): Voucherly
+{
+    return WC()->payment_gateways()->payment_gateways()['voucherly'];
 }
 
 /**

@@ -4,6 +4,7 @@ import { registerPaymentMethod } from '@woocommerce/blocks-registry';
 import { decodeEntities } from '@wordpress/html-entities';
 import { getSetting } from '@woocommerce/settings';
 import { getBlocksConfiguration } from './utils';
+import { componentPaymentMethod } from './component';
 
 const settings = getBlocksConfiguration();
 
@@ -58,3 +59,8 @@ const Voucherly = {
 };
 
 registerPaymentMethod( Voucherly );
+
+// With a publishable key the Voucherly payment methods get their own rows, and the server hides the single Voucherly row.
+if ( settings.component ) {
+	settings.component.rows.forEach( ( row ) => registerPaymentMethod( componentPaymentMethod( settings.component, row ) ) );
+}
