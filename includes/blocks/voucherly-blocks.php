@@ -53,7 +53,7 @@ final class Voucherly_Blocks extends AbstractPaymentMethodType
             ? require ($script_asset_path)
             : [
                 'dependencies' => [],
-                'version' => '1.4.0',
+                'version' => '1.5.0',
             ];
         $script_url = Voucherly::plugin_url().$script_path;
 

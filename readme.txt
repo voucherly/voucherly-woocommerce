@@ -4,7 +4,7 @@ Tags: voucherly, meal vouchers, buoni pasto, welfare, payments
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.5.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -98,6 +98,19 @@ Yes. With a publishable key a customer can pay part of the order with meal vouch
 Payment buttons that other plugins show outside the checkout, such as express buttons on the cart or product page, create the order on their own and do not know about the partial payment: a customer who uses one after paying part with Voucherly pays the whole order again. If you use Voucherly for meal vouchers, the safest setup is to keep Voucherly as the only payment method, or to turn off express buttons outside the checkout.
 
 == Changelog ==
+= 1.5.0 =
+* With a publishable key, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop, in both the classic and the block checkout
+* Meal vouchers share one "Pay with meal vouchers" row; names, logos and order of the rows come from Voucherly
+* Express methods such as Apple Pay and Google Pay pay in one click with their own button in place of Place order
+* Apple Pay and Google Pay rows are shown only where the customer's browser can pay with them
+* The customer can pay part of the order with meal vouchers and the rest with another Voucherly method, or cancel the payment and get back what was paid; other payment methods are hidden until the order is paid
+* Saved cards are listed among the WooCommerce saved payment methods in the block checkout and inside their row in the classic checkout, and can also pay the rest after a partial payment
+* Customers can pay with their Voucherly credit and top it up at checkout
+* Company prepaid allowance, through the new voucherly_payment_company filter
+* New voucherly_payment_store filter to assign the payment to one of the merchant's stores; the checkout shows the payment methods of that store
+* The customer's name, email and phone, kept up to date as the billing details change, prefill the forms of payment methods such as Floa
+* Update voucherly/voucherly-php-sdk to 2.3.0
+
 = 1.4.0 =
 * Title and description of the payment method can be changed in the settings, for both the classic and the block checkout
 * Option to hide the logos of the payment methods at checkout
