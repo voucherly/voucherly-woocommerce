@@ -1,6 +1,6 @@
 == Changelog ==
 = 1.5.0 =
-* With a publishable key, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop, in both the classic and the block checkout
+* New Checkout setting: with Voucherly components, the default on a new install, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop, in both the classic and the block checkout; shops that update keep the hosted checkout
 * Meal vouchers share one "Pay with meal vouchers" row; names, logos and order of the rows come from Voucherly
 * Express methods such as Apple Pay and Google Pay pay in one click with their own button in place of Place order
 * Apple Pay and Google Pay rows are shown only where the customer's browser can pay with them

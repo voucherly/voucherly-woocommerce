@@ -40,6 +40,8 @@ class voucherly extends WC_Payment_Gateway
     ];
     public const MEAL_VOUCHER_TYPE = 'MealVoucher';
 
+    public const CHECKOUT_COMPONENTS = 'components';
+    public const CHECKOUT_HOSTED = 'hosted';
     public const WALLET_GATEWAY_ID = 'WALLET';
 
     public const PREPAID_GATEWAY_ID = 'PREPAID';
@@ -125,12 +127,14 @@ class voucherly extends WC_Payment_Gateway
             'publishableKey_live' => [
                 'title' => 'Publishable key live',
                 'type' => 'text',
-                'description' => __('With a publishable key, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop. Without it, the customer pays on the Voucherly page.', 'voucherly'),
+                // translators: %s is replaced with Voucherly Dashboard link
+                'description' => sprintf(__('Required by Voucherly components. Locate it in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'),
             ],
             'publishableKey_sand' => [
                 'title' => 'Publishable key sandbox',
                 'type' => 'text',
-                'description' => __('With a publishable key, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop. Without it, the customer pays on the Voucherly page.', 'voucherly'),
+                // translators: %s is replaced with Voucherly Dashboard link
+                'description' => sprintf(__('Required by Voucherly components. Locate it in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'),
             ],
             'sandbox' => [
                 'title' => __('Sandbox', 'voucherly'),
@@ -139,15 +143,27 @@ class voucherly extends WC_Payment_Gateway
                 'default' => 'no',
                 'description' => __('Sandbox Mode can be used to test payments.', 'voucherly'),
             ],
+            'checkoutMode' => [
+                'title' => __('Checkout', 'voucherly'),
+                'type' => 'select',
+                'default' => self::CHECKOUT_COMPONENTS,
+                'options' => [
+                    self::CHECKOUT_COMPONENTS => __('Voucherly components (recommended)', 'voucherly'),
+                    self::CHECKOUT_HOSTED => __('Hosted checkout', 'voucherly'),
+                ],
+                'description' => __('With Voucherly components each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop. With the hosted checkout the customer leaves the shop and pays on the Voucherly page.', 'voucherly'),
+            ],
             'title' => [
                 'title' => __('Title', 'voucherly'),
                 'type' => 'text',
+                'class' => 'voucherly-hosted-setting',
                 'default' => self::TITLE,
                 'description' => __('Name of the payment method shown to the customer at checkout.', 'voucherly'),
             ],
             'description' => [
                 'title' => __('Description', 'voucherly'),
                 'type' => 'textarea',
+                'class' => 'voucherly-hosted-setting',
                 'default' => self::DESCRIPTION,
                 'description' => __('Text shown to the customer at checkout when the payment method is selected.', 'voucherly'),
             ],
@@ -155,6 +171,7 @@ class voucherly extends WC_Payment_Gateway
                 'title' => __('Payment method logos', 'voucherly'),
                 'label' => __('Show the logos of the payment methods at checkout', 'voucherly'),
                 'type' => 'checkbox',
+                'class' => 'voucherly-hosted-setting',
                 'default' => 'yes',
             ],
             'foodCategory' => [
@@ -462,6 +479,17 @@ class voucherly extends WC_Payment_Gateway
 
     public function admin_options()
     {
+        // Hidden fields are still submitted, so the order-pay page, which always uses the hosted checkout, keeps the title, description and logos saved.
+        wc_enqueue_js("
+            var voucherlyCheckoutMode = $('#woocommerce_voucherly_checkoutMode');
+            function voucherlyToggleCheckoutSettings() {
+                var hosted = '".self::CHECKOUT_HOSTED."' === voucherlyCheckoutMode.val();
+                $('.voucherly-hosted-setting').closest('tr').toggle(hosted);
+            }
+            voucherlyCheckoutMode.on('change', voucherlyToggleCheckoutSettings);
+            voucherlyToggleCheckoutSettings();
+        ");
+
         try {
             $ok = $this->isApiKeyValid($this->getApiKey());
         } catch (Exception $e) {
@@ -500,14 +528,25 @@ class voucherly extends WC_Payment_Gateway
                 return false;
             }
 
-            foreach (['live' => 'Publishable key live', 'sand' => 'Publishable key sandbox'] as $environment => $name) {
-                $publishableKey = trim((string) ($this->get_post_data()['woocommerce_voucherly_publishableKey_'.$environment] ?? ''));
+            $postData = $this->get_post_data();
+            $publishableKeyNames = ['live' => 'Publishable key live', 'sand' => 'Publishable key sandbox'];
+            foreach ($publishableKeyNames as $environment => $name) {
+                $publishableKey = trim((string) ($postData['woocommerce_voucherly_publishableKey_'.$environment] ?? ''));
                 // A secret key pasted here would end up in the checkout page.
                 if ('' !== $publishableKey && 0 !== strpos($publishableKey, 'pk_'.$environment.'_')) {
                     $this->addInvalidApiKeyError($name);
 
                     return false;
                 }
+            }
+
+            $environment = empty($postData['woocommerce_voucherly_sandbox']) ? 'live' : 'sand';
+            if (self::CHECKOUT_HOSTED !== ($postData['woocommerce_voucherly_checkoutMode'] ?? self::CHECKOUT_COMPONENTS)
+                && '' === trim((string) ($postData['woocommerce_voucherly_publishableKey_'.$environment] ?? ''))) {
+                // translators: %s is replaced with form label (Publishable key live or Publishable key sandbox)
+                WC_Admin_Settings::add_error(sprintf(__('Voucherly components need the "%s": enter it, or choose the hosted checkout.', 'voucherly'), $publishableKeyNames[$environment]));
+
+                return false;
             }
         } catch (Exception $e) {
             $this->logError('Could not verify the API key: '.$e->getMessage());
@@ -559,7 +598,7 @@ class voucherly extends WC_Payment_Gateway
     }
 
     /**
-     * The checkout rows paid with the Voucherly.js component, each with the `paymentGateways.allowed` it passes to the component: none without a publishable key for the current environment, and then the single row with the hosted page stays.
+     * The checkout rows paid with the Voucherly.js component, each with the `paymentGateways.allowed` it passes to the component: none with the hosted checkout, and then the single row with the hosted checkout stays.
      * Every meal-voucher modality joins one row; every other modality, or gateway without modalities, gets its own.
      */
     public static function getComponentRows(): array
@@ -567,7 +606,9 @@ class voucherly extends WC_Payment_Gateway
         $settings = (array) get_option('woocommerce_voucherly_settings', []);
         $environment = 'yes' === ($settings['sandbox'] ?? 'no') ? 'sand' : 'live';
 
-        if ('no' === ($settings['enabled'] ?? 'yes') || '' === trim((string) ($settings['publishableKey_'.$environment] ?? ''))) {
+        // The settings refuse Voucherly components without the publishable key, which is missing only before the first save.
+        if ('no' === ($settings['enabled'] ?? 'yes') || self::CHECKOUT_HOSTED === ($settings['checkoutMode'] ?? self::CHECKOUT_COMPONENTS)
+            || '' === trim((string) ($settings['publishableKey_'.$environment] ?? ''))) {
             return [];
         }
 

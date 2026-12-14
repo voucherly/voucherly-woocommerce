@@ -45,7 +45,7 @@ Monitor sales, generate reports and manage your operations from a single interfa
 This plugin connects to the Voucherly API (https://api.voucherly.it) to process payments. A Voucherly account is required.
 
 * When a customer places an order, the plugin sends the order lines (product names, descriptions, images, prices, taxes), discounts, shipping costs and the customer's name, email, country and billing address to create the payment, then redirects the customer to the Voucherly hosted checkout (https://checkout.voucherly.it).
-* With a publishable key in the settings, each Voucherly payment method is its own row at checkout and the customer pays on the checkout page. The page loads the Voucherly.js script (https://js.voucherly.it), which shows the payment form from the Voucherly checkout (https://checkout.voucherly.it). When the customer selects one of these rows, the plugin sends the cart lines, discounts, shipping costs and the customer's name, email and country to create the payment, sends them again when the cart changes, and adds the order number once the order is placed.
+* With Voucherly components, the recommended checkout, each Voucherly payment method is its own row at checkout and the customer pays on the checkout page. The page loads the Voucherly.js script (https://js.voucherly.it), which shows the payment form from the Voucherly checkout (https://checkout.voucherly.it). When the customer selects one of these rows, the plugin sends the cart lines, discounts, shipping costs and the customer's name, email and country to create the payment, sends them again when the cart changes, and adds the order number once the order is placed.
 * When the site's developer provides it through the `voucherly_payment_store` filter, the plugin also sends the store of the order (the store's own identifiers and name, or its Voucherly ID) with the payment, and sends the new store when the customer changes it before paying.
 * When the site's developer provides it through the `voucherly_payment_company` filter, the plugin also sends the customer's company (its own ID and name, or its Voucherly ID) with the payment, and reads from the Voucherly API the prepaid amount the company gives the customer, to show it at checkout.
 * For logged-in customers, the plugin reads their Voucherly credit from the Voucherly API to show it at checkout.
@@ -60,7 +60,7 @@ The service is provided by Voucherly: [Terms of Service](https://legal.voucherly
 
 = Can another plugin change the order lines sent to Voucherly? =
 
-Yes, through the `voucherly_payment_line` filter. It receives the `VoucherlyApi\Request\PaymentLineRequest` of each cart item, the cart item and the order, and must return a `PaymentLineRequest`; any other value is ignored. With a publishable key the payment is created before the order exists, so the order is `null`. For example, to send a product as non-food:
+Yes, through the `voucherly_payment_line` filter. It receives the `VoucherlyApi\Request\PaymentLineRequest` of each cart item, the cart item and the order, and must return a `PaymentLineRequest`; any other value is ignored. With Voucherly components the payment is created before the order exists, so the order is `null`. For example, to send a product as non-food:
 
 `add_filter('voucherly_payment_line', function ($line, $item, $order) {
     if (123 === $item['product_id']) {
@@ -71,7 +71,7 @@ Yes, through the `voucherly_payment_line` filter. It receives the `VoucherlyApi\
 
 = Can a payment be assigned to one of the merchant's stores? =
 
-Yes, through the `voucherly_payment_store` filter. It receives `null` and the order, and returns either a `VoucherlyApi\Request\CreatePaymentRequestStore`, which names the store by your own identifiers `externalId1` and `externalId2`, or the ID of a Voucherly store such as `sto_01jkqh8ksaeszr3kme0vcq0hbz`; any other value sends no store. When no store matches your identifiers, Voucherly creates one with the `name` you send. With a publishable key the payment is created before the order exists, so the order is `null` and the store has to come from the customer's session. When the store changes before anything is paid, the plugin moves the payment to the new store; once part of it is paid, the payment keeps its store. The checkout also shows the payment methods of that store, which can differ from the merchant's default, unless your API key has a payment gateway configuration of its own. For example:
+Yes, through the `voucherly_payment_store` filter. It receives `null` and the order, and returns either a `VoucherlyApi\Request\CreatePaymentRequestStore`, which names the store by your own identifiers `externalId1` and `externalId2`, or the ID of a Voucherly store such as `sto_01jkqh8ksaeszr3kme0vcq0hbz`; any other value sends no store. When no store matches your identifiers, Voucherly creates one with the `name` you send. With Voucherly components the payment is created before the order exists, so the order is `null` and the store has to come from the customer's session. When the store changes before anything is paid, the plugin moves the payment to the new store; once part of it is paid, the payment keeps its store. The checkout also shows the payment methods of that store, which can differ from the merchant's default, unless your API key has a payment gateway configuration of its own. For example:
 
 `add_filter('voucherly_payment_store', function ($store, $order) {
     $store = new \VoucherlyApi\Request\CreatePaymentRequestStore();
@@ -82,7 +82,7 @@ Yes, through the `voucherly_payment_store` filter. It receives `null` and the or
 
 = Can customers pay with the prepaid amount their company gives them? =
 
-Yes, through the `voucherly_payment_company` filter, when the customer's company lives in your site's data, for example in a B2B or corporate-welfare plugin. It receives `null` and the order, and returns either a `VoucherlyApi\Request\CreatePaymentRequestCompany`, which names the company by your own `referenceId` and its `name`, or the ID of a Voucherly company; any other value sends no company. When no company matches your `referenceId`, Voucherly creates one, and the customer of the payment joins it. With a publishable key, a logged-in customer whose company has an active prepaid policy on Voucherly sees a prepaid row at checkout, with the amount still available. The payment is created before the order exists, so the order is `null` and the company has to come from the logged-in user. When the company changes before anything is paid, the plugin creates a new payment. For example:
+Yes, through the `voucherly_payment_company` filter, when the customer's company lives in your site's data, for example in a B2B or corporate-welfare plugin. It receives `null` and the order, and returns either a `VoucherlyApi\Request\CreatePaymentRequestCompany`, which names the company by your own `referenceId` and its `name`, or the ID of a Voucherly company; any other value sends no company. When no company matches your `referenceId`, Voucherly creates one, and the customer of the payment joins it. With Voucherly components, a logged-in customer whose company has an active prepaid policy on Voucherly sees a prepaid row at checkout, with the amount still available. The payment is created before the order exists, so the order is `null` and the company has to come from the logged-in user. When the company changes before anything is paid, the plugin creates a new payment. For example:
 
 `add_filter('voucherly_payment_company', function ($company, $order) {
     $company = new \VoucherlyApi\Request\CreatePaymentRequestCompany();
@@ -93,13 +93,13 @@ Yes, through the `voucherly_payment_company` filter, when the customer's company
 
 = Can I keep other payment methods enabled next to Voucherly? =
 
-Yes. With a publishable key a customer can pay part of the order with meal vouchers and the rest with any other Voucherly method. Once part is paid, the checkout shows only the Voucherly methods, because another payment method would charge the whole order again. To pay with another method instead, the customer cancels the Voucherly payment from the checkout page and what was paid is refunded.
+Yes. With Voucherly components a customer can pay part of the order with meal vouchers and the rest with any other Voucherly method. Once part is paid, the checkout shows only the Voucherly methods, because another payment method would charge the whole order again. To pay with another method instead, the customer cancels the Voucherly payment from the checkout page and what was paid is refunded.
 
 Payment buttons that other plugins show outside the checkout, such as express buttons on the cart or product page, create the order on their own and do not know about the partial payment: a customer who uses one after paying part with Voucherly pays the whole order again. If you use Voucherly for meal vouchers, the safest setup is to keep Voucherly as the only payment method, or to turn off express buttons outside the checkout.
 
 == Changelog ==
 = 1.5.0 =
-* With a publishable key, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop, in both the classic and the block checkout
+* New Checkout setting: with Voucherly components, the default on a new install, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop, in both the classic and the block checkout; shops that update keep the hosted checkout
 * Meal vouchers share one "Pay with meal vouchers" row; names, logos and order of the rows come from Voucherly
 * Express methods such as Apple Pay and Google Pay pay in one click with their own button in place of Place order
 * Apple Pay and Google Pay rows are shown only where the customer's browser can pay with them

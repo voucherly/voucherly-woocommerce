@@ -13,6 +13,7 @@ class Voucherly_Migrator
      */
     private const MIGRATIONS = [
         '1.2.0' => '20260325_migration-1.2.0.php',
+        '1.5.0' => '20261214_migration-1.5.0.php',
     ];
 
     /**
