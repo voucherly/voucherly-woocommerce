@@ -196,20 +196,6 @@ class voucherly extends WC_Payment_Gateway
                 'default' => 'no',
                 'description' => __('If shipping is considered food, the customer can pay for it with meal vouchers.', 'voucherly'),
             ],
-            'finalizeUnhandledTransactions' => [
-                'title' => __('Finalize unhandled payments', 'voucherly'),
-                'label' => __('Enable cron', 'voucherly'),
-                'type' => 'checkbox',
-                'default' => 'no',
-                'description' => __('Finalize unhandled Voucherly payments with a cron.', 'voucherly'),
-            ],
-            'finalizeMaxHours' => [
-                'title' => __('Finalize pending payments up to', 'voucherly'),
-                'label' => __('Finalize pending payments up to', 'voucherly'),
-                'type' => 'integer',
-                'default' => 4,
-                'description' => __('Choose a number of hours, default is four and minimum is two.', 'voucherly'),
-            ],
         ];
     }
 
@@ -343,7 +329,7 @@ class voucherly extends WC_Payment_Gateway
                 } catch (Exception $e) {
                     $this->logError('Payment '.$paymentId.' - Could not verify the payment on return from the checkout: '.$e->getMessage());
 
-                    // The order is left as it is: the callback or the finalize cron settles it once Voucherly answers again.
+                    // The order is left as it is: Voucherly delivers the callback before this redirect, so the callback has already settled it.
                     header('Location: '.('OK' === $success ? $this->get_return_url('') : wc_get_checkout_url()));
 
                     exit;
@@ -924,65 +910,6 @@ class voucherly extends WC_Payment_Gateway
         // translators: %s is the amount the customer can spend with this payment method
         return sprintf(__('%s available', 'voucherly'), $this->formatAmount($amount));
     }
-
-    // START finalize_orders
-
-    public function finalize_orders()
-    {
-        if ('yes' === $this->get_option('finalizeUnhandledTransactions') && 'yes' === $this->get_option('enabled')) {
-            $rangeStart = $this->get_start_date_scheduled_time();
-            $rangeEnd = $this->get_end_date_scheduled_time();
-            $orders = wc_get_orders(
-                [
-                    'limit' => -1,
-                    'type' => 'shop_order',
-                    'status' => ['pending', 'on-hold'],
-                    'date_created' => $rangeStart.'...'.$rangeEnd,
-                ]
-            );
-            foreach ($orders as $order) {
-                try {
-                    if ('voucherly' === $order->get_payment_method()) {
-                        $transactionId = $order->get_transaction_id();
-                        if (!isset($transactionId)) {
-                            continue;
-                        }
-
-                        $payment = $this->getVoucherlyClient()->payments->retrieve($transactionId);
-                        if ($order->has_status(wc_get_is_paid_statuses())) {
-                            continue;
-                        }
-
-                        if (self::isPaidOrConfirmed($payment)) {
-                            $order->payment_complete($payment->id);
-                            $order->add_order_note('The Voucherly Payment has been finalized by custom cron action');
-                            $order->save();
-
-                            continue;
-                        }
-
-                        // None of these statuses can turn into a paid one.
-                        if (in_array($payment->status, [PaymentStatus::CANCELLED, PaymentStatus::VOIDED, PaymentStatus::EXPIRED], true)) {
-                            $order->update_status('cancelled');
-                            $order->add_order_note('The Voucherly Payment has been cancelled by custom cron action');
-                            $order->save();
-                        }
-                    }
-                } catch (Exception $e) {
-                    if (function_exists('wc_get_logger')) {
-                        $logger = wc_get_logger();
-                        $logger->debug(
-                            'An error occured when finalizing the order '.$order->get_order_number().
-              '. Error: '.$e->getMessage(),
-                            ['source' => 'voucherly']
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    // END finalize_orders
 
     public function update_payment_gateways()
     {
@@ -1809,34 +1736,6 @@ class voucherly extends WC_Payment_Gateway
     private static function getPluginVersion()
     {
         return get_plugin_data(__DIR__.'/woocommerce-gateway-voucherly.php', false, false)['Version'];
-    }
-
-    /**
-     * Get the start criteria for the scheduled datetime.
-     */
-    private function get_start_date_scheduled_time()
-    {
-        $maxHours = $this->get_option('finalizeMaxHours');
-        $now = new DateTime('now', new DateTimeZone('UTC'));
-        $scheduledTimeFrame = $maxHours;
-        if (null === $scheduledTimeFrame || 0 === $scheduledTimeFrame || $scheduledTimeFrame < 0) {
-            $scheduledTimeFrame = 4; // DEFAULT_MAX_HOURS
-        }
-        $tosub = new DateInterval('PT'.$scheduledTimeFrame.'H');
-
-        return strtotime($now->sub($tosub)->format('Y-m-d H:i:s'));
-    }
-
-    /**
-     * Get the end criteria for the scheduled datetime.
-     */
-    private function get_end_date_scheduled_time()
-    {
-        $now = new DateTime('now', new DateTimeZone('UTC'));
-        // remove just 1 hour so normal transactions can still be processed
-        $tosub = new DateInterval('PT'. 1 .'H');
-
-        return strtotime($now->sub($tosub)->format('Y-m-d H:i:s'));
     }
 
     /**

@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-14T02:17:18+00:00\n"
+"POT-Creation-Date: 2026-12-14T02:17:38+00:00\n"
 "Project-Id-Version: Voucherly 1.5.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/voucherly\n"
 "X-Domain: voucherly\n"
@@ -138,130 +138,109 @@ msgstr ""
 msgid "If shipping is considered food, the customer can pay for it with meal vouchers."
 msgstr ""
 
-#: voucherly.php:200
-msgid "Finalize unhandled payments"
-msgstr ""
-
-#: voucherly.php:201
-msgid "Enable cron"
-msgstr ""
-
-#: voucherly.php:204
-msgid "Finalize unhandled Voucherly payments with a cron."
-msgstr ""
-
-#: voucherly.php:207
-#: voucherly.php:208
-msgid "Finalize pending payments up to"
-msgstr ""
-
-#: voucherly.php:211
-msgid "Choose a number of hours, default is four and minimum is two."
-msgstr ""
-
 #. translators: %s is replaced with Voucherly Dashboard link
-#: voucherly.php:507
+#: voucherly.php:493
 #, php-format
 msgid "Voucherly is not correctly configured, get an API key in developer section on <a href=\"%s\" target=\"_blank\">Voucherly Dashboard</a>."
 msgstr ""
 
 #. translators: %s is replaced with form label (Publishable key live or Publishable key sandbox)
-#: voucherly.php:547
+#: voucherly.php:533
 #, php-format
 msgid "Voucherly components need the \"%s\": enter it, or choose the hosted checkout."
 msgstr ""
 
-#: voucherly.php:637
+#: voucherly.php:623
 msgid "Pay with meal vouchers"
 msgstr ""
 
-#: voucherly.php:682
-#: voucherly.php:701
-#: voucherly.php:1583
+#: voucherly.php:668
+#: voucherly.php:687
+#: voucherly.php:1510
 msgid "This payment method is not available right now. Try again in a moment or choose another method."
 msgstr ""
 
-#: voucherly.php:683
+#: voucherly.php:669
 msgid "You already paid part of the order. Choose how to pay the rest."
 msgstr ""
 
-#: voucherly.php:684
+#: voucherly.php:670
 msgid "Choose how to pay."
 msgstr ""
 
 #. translators: %s is the list of checkout fields still empty
-#: voucherly.php:686
+#: voucherly.php:672
 #, php-format
 msgid "Fill in %s."
 msgstr ""
 
-#: voucherly.php:687
+#: voucherly.php:673
 msgid "We could not take your order. Check the details on this page."
 msgstr ""
 
-#: voucherly.php:689
+#: voucherly.php:675
 msgid "Cancel the payment"
 msgstr ""
 
-#: voucherly.php:690
+#: voucherly.php:676
 msgid "Cancel the payment? We refund what you already paid."
 msgstr ""
 
-#: voucherly.php:691
+#: voucherly.php:677
 msgid "You cannot use this saved card right now. Try another card or another method."
 msgstr ""
 
 #. translators: %1$s is the amount already paid, %2$s the amount still to pay
-#: voucherly.php:732
+#: voucherly.php:718
 #, php-format
 msgid "You already paid %1$s. %2$s is left to pay. Choose how to pay the rest."
 msgstr ""
 
-#: voucherly.php:762
+#: voucherly.php:748
 msgid "Payment cancelled. We will soon refund what you already paid."
 msgstr ""
 
 #. translators: %s is the amount the customer can spend with this payment method
-#: voucherly.php:902
-#: voucherly.php:925
+#: voucherly.php:888
+#: voucherly.php:911
 #, php-format
 msgid "%s available"
 msgstr ""
 
 #. translators: %s is the customer's Voucherly credit, all of it topped up with meal vouchers
-#: voucherly.php:916
+#: voucherly.php:902
 #, php-format
 msgid "%s available in meal vouchers, food only"
 msgstr ""
 
 #. translators: %1$s is the customer's Voucherly credit, %2$s the part of it topped up with meal vouchers
-#: voucherly.php:921
+#: voucherly.php:907
 #, php-format
 msgid "%1$s available, %2$s of it in meal vouchers, food only"
 msgstr ""
 
-#: voucherly.php:1152
+#: voucherly.php:1079
 msgid "The customer cancelled the Voucherly payment at checkout."
 msgstr ""
 
 #. translators: %s is the amount already paid
-#: voucherly.php:1168
+#: voucherly.php:1095
 #, php-format
 msgid "You already paid %s. To finish paying, put the cart back as it was."
 msgstr ""
 
-#: voucherly.php:1576
+#: voucherly.php:1503
 msgid "Your cart has changed. Check it and pay again."
 msgstr ""
 
 #. translators: %s is replaced with the error returned by the Voucherly API or by the connection
-#: voucherly.php:1657
+#: voucherly.php:1584
 #, php-format
 msgid "Voucherly did not respond. %s"
 msgstr ""
 
 #. translators: %s is replaced with form label (API key)
-#: voucherly.php:1671
+#: voucherly.php:1598
 #, php-format
 msgid "The \"%s\" is invalid"
 msgstr ""
