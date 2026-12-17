@@ -46,6 +46,10 @@ class voucherly extends WC_Payment_Gateway
 
     public const PREPAID_GATEWAY_ID = 'PREPAID';
 
+    private const DASHBOARD_URL = 'https://dashboard.voucherly.it';
+
+    private const DASHBOARD_API_KEY_URL = self::DASHBOARD_URL.'/developer/api-key';
+
     private const SESSION_PAYMENT_KEY = 'voucherly_payment';
 
     private const GATEWAYS_GENERATION_OPTION = 'voucherly_gateways_generation';
@@ -74,8 +78,6 @@ class voucherly extends WC_Payment_Gateway
         $this->supports = self::SUPPORTS;
 
         $this->icon = plugins_url('/logo.svg', __FILE__);
-
-        $this->view_transaction_url = 'https://dashboard.voucherly.it/pay/payment/details?id=%s';
 
         $this->init_form_fields();
         $this->init_settings();
@@ -116,25 +118,25 @@ class voucherly extends WC_Payment_Gateway
                 'title' => 'API key live',
                 'type' => 'text',
                 // translators: %s is replaced with Voucherly Dashboard link
-                'description' => sprintf(__('Locate API key in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'),
+                'description' => sprintf(__('Locate API key in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), self::DASHBOARD_API_KEY_URL),
             ],
             'apiKey_sand' => [
                 'title' => 'API key sandbox',
                 'type' => 'text',
                 // translators: %s is replaced with Voucherly Dashboard link
-                'description' => sprintf(__('Locate API key in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'),
+                'description' => sprintf(__('Locate API key in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), self::DASHBOARD_API_KEY_URL),
             ],
             'publishableKey_live' => [
                 'title' => 'Publishable key live',
                 'type' => 'text',
                 // translators: %s is replaced with Voucherly Dashboard link
-                'description' => sprintf(__('Required by Voucherly components. Locate it in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'),
+                'description' => sprintf(__('Required by Voucherly components. Locate it in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), self::DASHBOARD_API_KEY_URL),
             ],
             'publishableKey_sand' => [
                 'title' => 'Publishable key sandbox',
                 'type' => 'text',
                 // translators: %s is replaced with Voucherly Dashboard link
-                'description' => sprintf(__('Required by Voucherly components. Locate it in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'),
+                'description' => sprintf(__('Required by Voucherly components. Locate it in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), self::DASHBOARD_API_KEY_URL),
             ],
             'sandbox' => [
                 'title' => __('Sandbox', 'voucherly'),
@@ -229,6 +231,15 @@ class voucherly extends WC_Payment_Gateway
         // $this->saved_payment_methods(); // Display saved payment methods
 
         $this->echoCustomPaymentFieldsForCustomerPaymentMethods(get_current_user_id());
+    }
+
+    public function get_transaction_url($order)
+    {
+        // The dashboard adds the signed-in merchant to the path, but not the environment, so a sandbox payment needs /test.
+        $environment = 'sand' === $order->get_meta('voucherly_environment') ? '/test' : '';
+        $this->view_transaction_url = self::DASHBOARD_URL.$environment.'/pay/payment/details?id=%s';
+
+        return parent::get_transaction_url($order);
     }
 
     public function process_payment($order_id)
@@ -490,7 +501,7 @@ class voucherly extends WC_Payment_Gateway
         if (!$ok) {
             echo '<div class="notice-error notice">';
             // translators: %s is replaced with Voucherly Dashboard link
-            echo '<p>'.wp_kses(sprintf(__('Voucherly is not correctly configured, get an API key in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), 'https://dashboard.voucherly.it'), ['a' => ['href' => [], 'target' => []]]).'</p>';
+            echo '<p>'.wp_kses(sprintf(__('Voucherly is not correctly configured, get an API key in developer section on <a href="%s" target="_blank">Voucherly Dashboard</a>.', 'voucherly'), self::DASHBOARD_API_KEY_URL), ['a' => ['href' => [], 'target' => []]]).'</p>';
             echo '</div>';
         }
 
