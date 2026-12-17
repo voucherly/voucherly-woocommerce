@@ -49,6 +49,11 @@ class voucherly extends WC_Payment_Gateway
 
     public const PREPAID_GATEWAY_ID = 'PREPAID';
 
+    public const CONFIRM_ON_PAYMENT = 'payment';
+
+    // A payment cannot be confirmed by an order that is not going to be delivered.
+    private const NON_CONFIRMING_ORDER_STATUSES = ['wc-pending', 'wc-failed', 'wc-cancelled', 'wc-refunded', 'wc-checkout-draft'];
+
     private const DASHBOARD_URL = 'https://dashboard.voucherly.it';
 
     private const DASHBOARD_API_KEY_URL = self::DASHBOARD_URL.'/developer/api-key';
@@ -163,6 +168,13 @@ class voucherly extends WC_Payment_Gateway
                 ],
                 'description' => __('With Voucherly components each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop. With the hosted checkout the customer leaves the shop and pays on the Voucherly page.', 'voucherly'),
             ],
+            'confirmPayment' => [
+                'title' => __('Confirm the payment', 'voucherly'),
+                'type' => 'select',
+                'default' => '',
+                'options' => ['' => '', self::CONFIRM_ON_PAYMENT => __('On payment', 'voucherly')] + $this->getConfirmingOrderStatuses(),
+                'description' => __('Leave empty to follow the auto-confirm set on the Voucherly Dashboard. With "On payment" Voucherly confirms the payment as soon as the customer pays. With an order status the payment is confirmed when the order reaches that status, and an order cancelled before cancels the payment and refunds what was already charged. A card authorization expires after a few days: a payment confirmed later is not collected.', 'voucherly'),
+            ],
             'title' => [
                 'title' => __('Title', 'voucherly'),
                 'type' => 'text',
@@ -207,6 +219,20 @@ class voucherly extends WC_Payment_Gateway
                 'description' => __('If shipping is considered food, the customer can pay for it with meal vouchers.', 'voucherly'),
             ],
         ];
+    }
+
+    public function onOrderStatusChanged(WC_Order $order, string $status)
+    {
+        $confirmPayment = $this->get_option('confirmPayment');
+        if ('' === $confirmPayment || self::CONFIRM_ON_PAYMENT === $confirmPayment || $this->id !== $order->get_payment_method() || '' === (string) $order->get_transaction_id()) {
+            return;
+        }
+
+        if ('wc-'.$status === $confirmPayment) {
+            $this->confirmOrderPayment($order);
+        } elseif ('cancelled' === $status) {
+            $this->cancelOrderPayment($order);
+        }
     }
 
     // Fired by filter woocommerce_get_customer_payment_tokens
@@ -1661,6 +1687,73 @@ class voucherly extends WC_Payment_Gateway
         return true;
     }
 
+    private function getConfirmingOrderStatuses(): array
+    {
+        return array_diff_key(wc_get_order_statuses(), array_flip(self::NON_CONFIRMING_ORDER_STATUSES));
+    }
+
+    // A failed confirmation does not stop the status change: the merchant sees the note and settles the payment on the Voucherly Dashboard.
+    private function confirmOrderPayment(WC_Order $order)
+    {
+        try {
+            $payment = $this->getVoucherlyClient()->payments->confirm($order->get_transaction_id());
+            $error = PaymentStatus::CONFIRMED === $payment->status ? null : 'Payment status '.$payment->status;
+        } catch (ApiException $e) {
+            if ('ALREADY_CONFIRMED' === $e->getErrorCode()) {
+                return;
+            }
+            $error = $e->getMessage();
+        } catch (Exception $e) {
+            $error = $e->getMessage();
+        }
+
+        if (null === $error) {
+            $order->add_order_note(__('Voucherly payment confirmed.', 'voucherly'));
+
+            return;
+        }
+
+        $this->logError('Order id - '.$order->get_id().' - Could not confirm the payment: '.$error);
+        // translators: %s is replaced with the error returned by Voucherly or with the status of the payment
+        $order->add_order_note(sprintf(__('Voucherly could not confirm the payment: %s', 'voucherly'), $error));
+    }
+
+    // Refund, not void: void takes only a Requested Payment, while refund releases the uncaptured authorizations of a Paid one and gives back what is already captured, such as meal vouchers.
+    private function cancelOrderPayment(WC_Order $order)
+    {
+        $paymentId = $order->get_transaction_id();
+
+        try {
+            $payment = $this->getVoucherlyClient()->payments->retrieve($paymentId);
+            if (PaymentStatus::PAID !== $payment->status) {
+                return;
+            }
+
+            $payment = $this->getVoucherlyClient()->payments->refund($paymentId);
+            $error = null;
+        } catch (Exception $e) {
+            $error = $e->getMessage();
+        }
+
+        // Voucherly closes the Payment as Refunded even when the refund only released authorizations, so the note follows the refunded amount, not the status.
+        if (null === $error && in_array($payment->status, [PaymentStatus::CANCELLED, PaymentStatus::REFUNDED], true)) {
+            $refundedAmount = (int) ($payment->refundedAmount ?? 0);
+            if (0 === $refundedAmount) {
+                $order->add_order_note(__('Voucherly payment cancelled before the confirmation: nothing was charged.', 'voucherly'));
+            } else {
+                // translators: %s is replaced with the refunded amount
+                $order->add_order_note(sprintf(__('Voucherly payment cancelled before the confirmation: %s already charged is refunded.', 'voucherly'), $this->formatAmount($refundedAmount)));
+            }
+
+            return;
+        }
+
+        $error = $error ?? 'Payment status '.$payment->status;
+        $this->logError('Order id - '.$order->get_id().' - Could not cancel the payment: '.$error);
+        // translators: %s is replaced with the error returned by Voucherly or with the status of the payment
+        $order->add_order_note(sprintf(__('Voucherly could not cancel the payment: %s', 'voucherly'), $error));
+    }
+
     private static function isPaidOrConfirmed(Payment $payment): bool
     {
         return in_array($payment->status, [PaymentStatus::PAID, PaymentStatus::CONFIRMED], true);
@@ -1854,6 +1947,12 @@ class voucherly extends WC_Payment_Gateway
     {
         $request = new CreatePaymentRequest();
         $request->mode = PaymentMode::PAYMENT;
+
+        // Left unset, the Payment follows the auto-confirm of the Voucherly Dashboard.
+        $confirmPayment = $this->get_option('confirmPayment');
+        if ('' !== $confirmPayment) {
+            $request->isAutoConfirm = self::CONFIRM_ON_PAYMENT === $confirmPayment;
+        }
 
         $store = $this->getPaymentStore($order);
         if ($store instanceof CreatePaymentRequestStore) {

@@ -110,6 +110,7 @@ Payment buttons that other plugins show outside the checkout, such as express bu
 * New voucherly_payment_store filter to assign the payment to one of the merchant's stores; the checkout shows the payment methods of that store
 * The billing and shipping details of the order, kept up to date as the customer fills them in, go to Voucherly with the payment and prefill the forms of payment methods such as Floa
 * Remove the "Finalize unhandled payments" cron and its settings: Voucherly refunds a payment whose callback fails, so no paid payment is left behind an unpaid order
+* New "Confirm the payment" setting: confirm every Voucherly payment as soon as the customer pays, or when the order reaches a chosen status and cancel it when the order is cancelled before; left empty, the auto-confirm of the Voucherly Dashboard applies as before
 * Update voucherly/voucherly-php-sdk to 2.4.0
 
 = 1.4.0 =

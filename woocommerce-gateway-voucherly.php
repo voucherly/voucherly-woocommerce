@@ -94,6 +94,12 @@ function voucherly_init()
         });
     }
 
+    add_action('woocommerce_order_status_changed', 'voucherly_order_status_changed', 10, 4);
+    function voucherly_order_status_changed($orderId, $from, $to, $order)
+    {
+        voucherly_gateway()->onOrderStatusChanged($order, $to);
+    }
+
     add_action('wc_ajax_voucherly_payment', 'voucherly_ajax_payment');
     function voucherly_ajax_payment()
     {

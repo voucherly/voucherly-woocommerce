@@ -82,6 +82,13 @@ The merchant chooses the checkout in the `checkoutMode` setting: `components` ("
 - Classic: `resources/js/classic/index.js`, built to `assets/js/frontend/classic.js`. Blocks: `resources/js/frontend/component.js`, registered per row by `index.js` from the `component` data of `Voucherly_Blocks`. `npm run build` empties `assets/js` first, so every script there must be a webpack entry.
 - Development hooks: `voucherly_client_options` (merged into the `VoucherlyClient` options, e.g. `baseUrl` and `transport` for a local API) and `voucherly_component_script` (`scriptUrl` of Voucherly.js and the checkout `baseUrl`).
 
+### Payment confirmation
+
+The `confirmPayment` setting ("Confirm the payment", work item #1016, Francesco, 2026-12-16) applies to every Voucherly payment, cards and credit alike: the plugin never tells the gateways apart. Empty, the default, sends no `isAutoConfirm`, so the Dashboard's auto-confirm applies and the plugin never confirms: shops that update see no change. `payment` ("On payment") sends `isAutoConfirm: true`. An order status (from `wc_get_order_statuses()`, without pending, failed, cancelled, refunded and checkout-draft) sends `isAutoConfirm: false`, and `woocommerce_order_status_changed` calls `onOrderStatusChanged()`:
+
+- an order of the `voucherly` gateway entering that status gets `payments->confirm()` with no body, which confirms the whole Payment. `ALREADY_CONFIRMED` counts as success. A failure (`AUTHORIZATION_EXPIRED`, a gateway error, a Payment not `Confirmed` afterwards) adds an order note and logs, and does not block the status change. A card shipped after its authorization expired is therefore not collected, on purpose. No partial confirmation: an order changed after payment is not in scope.
+- an order cancelled while its Payment is still `Paid` gets `payments->refund()` with no body, as `process_refund` does. Not `void`, which takes only `Requested` Payments: on a `Paid` one refund releases the uncaptured authorizations and gives back what is already captured (meal vouchers captured at checkout). It answers `Cancelled` or `Refunded`, both a success; Voucherly closes it as `Refunded` even when the refund only released authorizations, so the order note follows the Payment's `refundedAmount` (0: nothing was charged; otherwise the amount refunded), not its status. With the empty setting or "On payment" a cancelled order does nothing, as before.
+
 ### Cron Jobs
 
 - **`voucherly_update_payment_gateways_event`** (daily) — Fetches available payment methods from Voucherly API for icon display
