@@ -23,6 +23,18 @@ import { canPayWithRow } from '../express';
 		return value && rows[ value ] ? value : null;
 	}
 
+	function formAddress( type ) {
+		const address = {};
+		[ 'first_name', 'last_name', 'company', 'email', 'phone', 'address_1', 'address_2', 'postcode', 'city', 'state', 'country' ].forEach( function ( field ) {
+			const value = $( '#' + type + '_' + field ).val();
+			if ( value ) {
+				address[ field ] = value;
+			}
+		} );
+
+		return address;
+	}
+
 	function unblock() {
 		$form.removeClass( 'processing' ).unblock();
 	}
@@ -258,10 +270,9 @@ import { canPayWithRow } from '../express';
 
 		pending = $.post( cfg.ajaxUrl, {
 			security: cfg.nonce,
-			email: $( '#billing_email' ).val() || '',
-			first_name: $( '#billing_first_name' ).val() || '',
-			last_name: $( '#billing_last_name' ).val() || '',
-			phone: $( '#billing_phone' ).val() || '',
+			billing: formAddress( 'billing' ),
+			// Without a different address, WooCommerce ships to the billing one.
+			shipping: formAddress( $( '#ship-to-different-address-checkbox' ).is( ':checked' ) ? 'shipping' : 'billing' ),
 		} )
 			.done( function ( res ) {
 				if ( mountAgain || ! res.success || selectedRow() !== row ) {
@@ -332,8 +343,8 @@ import { canPayWithRow } from '../express';
 		mount();
 	} );
 	$( document.body ).on( 'payment_method_selected', mount );
-	// The server sends changed billing details to the Payment, and the component, still on the same Payment, is not mounted again.
-	$form.on( 'change', '#billing_email, #billing_first_name, #billing_last_name, #billing_phone', mount );
+	// The server sends changed billing and shipping details to the Payment, and the component, still on the same Payment, is not mounted again.
+	$form.on( 'change', '.woocommerce-billing-fields :input, .woocommerce-shipping-fields :input', mount );
 	$( document.body ).on( 'click', '.voucherly-cancel-payment', function ( e ) {
 		e.preventDefault();
 		if ( ! window.confirm( cfg.cancelConfirm ) ) {

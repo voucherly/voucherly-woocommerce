@@ -1,3 +1,3 @@
 <?php
 
-return ['dependencies' => [], 'version' => '4f917d21207326246325'];
+return ['dependencies' => [], 'version' => 'c6dae11a862c7861916d'];

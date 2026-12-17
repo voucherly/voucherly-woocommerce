@@ -1,6 +1,6 @@
 import { createPortal, useEffect, useRef, useState } from '@wordpress/element';
 import { decodeEntities } from '@wordpress/html-entities';
-import { dispatch, select, subscribe } from '@wordpress/data';
+import { dispatch, select, subscribe, useSelect } from '@wordpress/data';
 import { getSetting } from '@woocommerce/settings';
 import { canPayWithRow } from '../express';
 
@@ -40,18 +40,20 @@ const usePaymentState = () => {
 	return state;
 };
 
-let pendingCustomer = null;
+let pendingDetails = null;
 
-const requestPayment = ( config, customer ) => {
+const requestPayment = ( config, details ) => {
 	if ( pending ) {
-		// Concurrent requests would each create a Payment, so newer billing details wait for the request in flight.
-		return pendingCustomer === customer ? pending : pending.catch( () => {} ).then( () => requestPayment( config, customer ) );
+		// Concurrent requests would each create a Payment, so newer billing and shipping details wait for the request in flight.
+		return pendingDetails === details ? pending : pending.catch( () => {} ).then( () => requestPayment( config, details ) );
 	}
 
 	const body = new FormData();
 	body.append( 'security', config.nonce );
-	Object.entries( JSON.parse( customer ) ).forEach( ( [ key, value ] ) => body.append( key, value ) );
-	pendingCustomer = customer;
+	Object.entries( JSON.parse( details ) ).forEach( ( [ type, address ] ) =>
+		Object.entries( address ).forEach( ( [ field, value ] ) => body.append( type + '[' + field + ']', value ) )
+	);
+	pendingDetails = details;
 
 	pending = fetch( config.ajaxUrl, { method: 'POST', body, credentials: 'same-origin' } )
 		.then( ( response ) => response.json() )
@@ -80,22 +82,34 @@ const requestPayment = ( config, customer ) => {
 	return pending;
 };
 
-// Kept as a string, so React sees a change only when a detail changes, and sent a second after the customer stops typing.
-const useBillingCustomer = ( billing ) => {
-	const address = ( billing && billing.billingAddress ) || {};
-	const customer = JSON.stringify( {
-		email: address.email || '',
-		first_name: address.first_name || '',
-		last_name: address.last_name || '',
-		phone: address.phone || '',
+const addressFields = [ 'first_name', 'last_name', 'company', 'email', 'phone', 'address_1', 'address_2', 'postcode', 'city', 'state', 'country' ];
+
+const pickAddress = ( address ) => {
+	const picked = {};
+	addressFields.forEach( ( field ) => {
+		if ( address && address[ field ] ) {
+			picked[ field ] = address[ field ];
+		}
 	} );
-	const [ settled, setSettled ] = useState( customer );
+
+	return picked;
+};
+
+// Kept as a string, so React sees a change only when a detail changes, and sent a second after the customer stops typing.
+// The cart store is read rather than the billing prop, which does not change when only the shipping address does.
+const useCheckoutDetails = () => {
+	const details = useSelect( ( storeSelect ) => {
+		const data = storeSelect( 'wc/store/cart' ).getCustomerData();
+
+		return JSON.stringify( { billing: pickAddress( data.billingAddress ), shipping: pickAddress( data.shippingAddress ) } );
+	}, [] );
+	const [ settled, setSettled ] = useState( details );
 
 	useEffect( () => {
-		const timer = setTimeout( () => setSettled( customer ), 1000 );
+		const timer = setTimeout( () => setSettled( details ), 1000 );
 
 		return () => clearTimeout( timer );
-	}, [ customer ] );
+	}, [ details ] );
 
 	return settled;
 };
@@ -212,7 +226,7 @@ const RowContent = ( { config, row, billing, eventRegistration, emitResponse, on
 	const submitRef = useRef( onSubmit );
 	submitRef.current = onSubmit;
 
-	const customer = useBillingCustomer( billing );
+	const details = useCheckoutDetails();
 	const cartTotal = billing.cartTotal ? billing.cartTotal.value : 0;
 	const { blocked, generation } = usePaymentState();
 
@@ -226,7 +240,7 @@ const RowContent = ( { config, row, billing, eventRegistration, emitResponse, on
 	useEffect( () => {
 		let cancelled = false;
 
-		requestPayment( config, customer )
+		requestPayment( config, details )
 			.then( ( paymentId ) => {
 				// A changed cart updates the same Payment, and the component reloads it by itself.
 				if ( cancelled || ( mounted && mounted.containerId === containerId && mounted.paymentId === paymentId ) ) {
@@ -296,7 +310,7 @@ const RowContent = ( { config, row, billing, eventRegistration, emitResponse, on
 		return () => {
 			cancelled = true;
 		};
-	}, [ cartTotal, generation, customer ] );
+	}, [ cartTotal, generation, details ] );
 
 	useEffect(
 		() => () => {
@@ -391,7 +405,7 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 	// From the approval in the sheet to the outcome, the button stays live while WooCommerce marks itself busy: a 3D Secure challenge opens inside it.
 	const [ paying, setPaying ] = useState( false );
 
-	const customer = useBillingCustomer( billing );
+	const details = useCheckoutDetails();
 	const cartTotal = billing && billing.cartTotal ? billing.cartTotal.value : 0;
 	const context = emitResponse.noticeContexts.PAYMENTS;
 	const { blocked, generation } = usePaymentState();
@@ -476,7 +490,7 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 	useEffect( () => {
 		let cancelled = false;
 
-		requestPayment( config, customer )
+		requestPayment( config, details )
 			.then( ( paymentId ) => {
 				if ( cancelled || ( expressMounted && expressMounted.containerId === containerId && expressMounted.paymentId === paymentId ) ) {
 					return;
@@ -527,7 +541,7 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 		return () => {
 			cancelled = true;
 		};
-	}, [ cartTotal, generation, customer ] );
+	}, [ cartTotal, generation, details ] );
 
 	useEffect(
 		() => () => {

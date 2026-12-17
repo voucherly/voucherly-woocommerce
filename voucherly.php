@@ -7,6 +7,9 @@ use VoucherlyApi\Enum\PaymentStatus;
 use VoucherlyApi\Exception\ApiException;
 use VoucherlyApi\Model\CustomerPrepaidBalance;
 use VoucherlyApi\Model\Payment;
+use VoucherlyApi\Model\PaymentAddress;
+use VoucherlyApi\Model\PaymentBillingDetails;
+use VoucherlyApi\Model\PaymentContactDetails;
 use VoucherlyApi\Model\PaymentGatewayList;
 use VoucherlyApi\Model\PaymentGatewayMethod;
 use VoucherlyApi\Model\PaymentMethod;
@@ -51,6 +54,11 @@ class voucherly extends WC_Payment_Gateway
     private const DASHBOARD_API_KEY_URL = self::DASHBOARD_URL.'/developer/api-key';
 
     private const SESSION_PAYMENT_KEY = 'voucherly_payment';
+
+    // WooCommerce's address fields, with the property of PaymentContactDetails or PaymentAddress and the length Voucherly accepts.
+    private const CONTACT_FIELDS = ['first_name' => ['firstName', 100], 'last_name' => ['lastName', 100], 'company' => ['company', 200], 'email' => ['email', 256], 'phone' => ['phoneNumber', 50]];
+
+    private const ADDRESS_FIELDS = ['address_1' => ['line1', 200], 'address_2' => ['line2', 200], 'postcode' => ['postalCode', 20], 'city' => ['city', 100], 'state' => ['province', 50], 'country' => ['country', 2]];
 
     private const GATEWAYS_GENERATION_OPTION = 'voucherly_gateways_generation';
 
@@ -703,15 +711,12 @@ class voucherly extends WC_Payment_Gateway
         }
 
         WC()->cart->calculate_totals();
-        $customer = $this->getBillingCustomer([
-            'email' => isset($_POST['email']) ? sanitize_email(wp_unslash($_POST['email'])) : '',
-            'firstName' => isset($_POST['first_name']) ? sanitize_text_field(wp_unslash($_POST['first_name'])) : '',
-            'lastName' => isset($_POST['last_name']) ? sanitize_text_field(wp_unslash($_POST['last_name'])) : '',
-            'phoneNumber' => isset($_POST['phone']) ? sanitize_text_field(wp_unslash($_POST['phone'])) : '',
-        ]);
+        $billing = isset($_POST['billing']) && is_array($_POST['billing']) ? map_deep(wp_unslash($_POST['billing']), 'sanitize_text_field') : [];
+        $shipping = isset($_POST['shipping']) && is_array($_POST['shipping']) ? map_deep(wp_unslash($_POST['shipping']), 'sanitize_text_field') : [];
+        $details = $this->getCheckoutDetails($billing, $shipping);
 
         try {
-            $payment = $this->prepareSessionPayment(true, $customer);
+            $payment = $this->prepareSessionPayment(true, $details);
         } catch (Exception $e) {
             $this->logError('Could not prepare the checkout payment: '.$e->getMessage());
 
@@ -1187,11 +1192,11 @@ class voucherly extends WC_Payment_Gateway
         ];
     }
 
-    private function prepareSessionPayment(bool $create, array $customer = [], bool $mayUpdate = true): ?Payment
+    private function prepareSessionPayment(bool $create, array $details = [], bool $mayUpdate = true): ?Payment
     {
         $update = $this->getCartPaymentUpdate();
         $hash = md5((string) wp_json_encode($update));
-        $customerHash = [] === $customer ? '' : md5((string) wp_json_encode($customer));
+        $detailsHash = [] === $details ? '' : md5((string) wp_json_encode($details));
         $store = $this->getPaymentStore(null);
         $storeKey = $this->getStoreKey($store);
         $companyKey = $this->getStoreKey($this->getPaymentCompany(null));
@@ -1219,15 +1224,15 @@ class voucherly extends WC_Payment_Gateway
             // Voucherly refuses a new store once part of the Payment is paid, so the Payment keeps the store it was partly paid in.
             $storeChanged = 0 === (int) $payment->paidAmount && ($stored['store'] ?? '') !== $storeKey;
 
-            // Only the component's request sends the billing details: the order's reach the Payment when the order joins it.
-            $customerChanged = '' !== $customerHash && ($stored['customer'] ?? '') !== $customerHash && 0 === (int) $payment->paidAmount;
-            $storedCustomer = $customerChanged ? $customerHash : (string) ($stored['customer'] ?? '');
+            // Only the component's request sends the customer, billing and shipping details: the order's reach the Payment when the order joins it.
+            $detailsChanged = '' !== $detailsHash && ($stored['details'] ?? '') !== $detailsHash && 0 === (int) $payment->paidAmount;
+            $storedDetails = $detailsChanged ? $detailsHash : (string) ($stored['details'] ?? '');
 
             // The amount also catches a Payment changed outside this checkout, for example from the dashboard.
             if (!$storeChanged && $stored['hash'] === $hash && $stored['amount'] === $payment->finalAmount) {
-                if ($customerChanged) {
-                    $this->updatePaymentCustomer($payment->id, $customer);
-                    $this->storeSessionPayment($payment, $hash, (string) ($stored['store'] ?? ''), (string) ($stored['company'] ?? ''), $storedCustomer, (string) ($stored['configuration'] ?? ''));
+                if ($detailsChanged) {
+                    $this->updatePaymentDetails($payment->id, $details);
+                    $this->storeSessionPayment($payment, $hash, (string) ($stored['store'] ?? ''), (string) ($stored['company'] ?? ''), $storedDetails, (string) ($stored['configuration'] ?? ''));
                 }
 
                 return $payment;
@@ -1247,13 +1252,13 @@ class voucherly extends WC_Payment_Gateway
                 }
             }
 
-            if ($customerChanged) {
-                $update->customer = $this->getUpdatePaymentCustomer($customer);
+            if ($detailsChanged) {
+                $this->setUpdatePaymentDetails($update, $details);
             }
 
             try {
                 $payment = $this->updatePayment($payment->id, $update);
-                $this->storeSessionPayment($payment, $hash, $storeChanged ? $storeKey : (string) ($stored['store'] ?? ''), (string) ($stored['company'] ?? ''), $storedCustomer, (string) ($stored['configuration'] ?? ''));
+                $this->storeSessionPayment($payment, $hash, $storeChanged ? $storeKey : (string) ($stored['store'] ?? ''), (string) ($stored['company'] ?? ''), $storedDetails, (string) ($stored['configuration'] ?? ''));
 
                 return $payment;
             } catch (ApiException $e) {
@@ -1268,7 +1273,7 @@ class voucherly extends WC_Payment_Gateway
             return null;
         }
 
-        $request = $this->getPaymentRequest(null, $customer);
+        $request = $this->getPaymentRequest(null, $details);
         if (null !== $configurationId) {
             $request->paymentGatewayConfigurationId = $configurationId;
         }
@@ -1291,7 +1296,7 @@ class voucherly extends WC_Payment_Gateway
             }
             $payment = $this->createPayment($request);
         }
-        $this->storeSessionPayment($payment, $hash, $storeKey, $companyKey, $customerHash, (string) $configurationId);
+        $this->storeSessionPayment($payment, $hash, $storeKey, $companyKey, $detailsHash, (string) $configurationId);
 
         return $payment;
     }
@@ -1336,7 +1341,7 @@ class voucherly extends WC_Payment_Gateway
         return PaymentStatus::REQUESTED === $payment->status ? $payment : null;
     }
 
-    private function storeSessionPayment(Payment $payment, string $hash, string $storeKey, string $companyKey, string $customerHash, string $configurationId)
+    private function storeSessionPayment(Payment $payment, string $hash, string $storeKey, string $companyKey, string $detailsHash, string $configurationId)
     {
         WC()->session->set(self::SESSION_PAYMENT_KEY, [
             'id' => $payment->id,
@@ -1344,34 +1349,77 @@ class voucherly extends WC_Payment_Gateway
             'amount' => $payment->finalAmount,
             'store' => $storeKey,
             'company' => $companyKey,
-            'customer' => $customerHash,
+            'details' => $detailsHash,
             'configuration' => $configurationId,
         ]);
     }
 
     // The classic checkout updates WooCommerce's customer only with the address, so the form's values come first.
-    private function getBillingCustomer(array $posted): array
+    private function getCheckoutDetails(array $billing, array $shipping): array
     {
         $wcCustomer = WC()->customer;
-        $saved = [
-            'email' => $wcCustomer->get_billing_email(),
-            'firstName' => $wcCustomer->get_billing_first_name(),
-            'lastName' => $wcCustomer->get_billing_last_name(),
-            'phoneNumber' => $wcCustomer->get_billing_phone(),
-        ];
+        $billing = $this->getAddressFields($wcCustomer, 'billing', $billing);
+
+        if (!WC()->cart->needs_shipping()) {
+            $shipping = [];
+        } elseif (!WC()->cart->needs_shipping_address()) {
+            // The shop ships only to the billing address, which WooCommerce copies to the order's shipping address.
+            $shipping = $billing;
+        } else {
+            $shipping = $this->getAddressFields($wcCustomer, 'shipping', $shipping);
+        }
+
+        return $this->getPaymentDetails($billing, $shipping);
+    }
+
+    private function getOrderDetails(WC_Order $order): array
+    {
+        return $this->getPaymentDetails($this->getAddressFields($order, 'billing'), $order->has_shipping_address() ? $this->getAddressFields($order, 'shipping') : []);
+    }
+
+    private function getPaymentDetails(array $billing, array $shipping): array
+    {
+        unset($shipping['email']);
 
         $customer = [];
-        foreach ($saved as $field => $value) {
-            $value = trim((string) (('' !== trim((string) ($posted[$field] ?? ''))) ? $posted[$field] : $value));
-            if ('phoneNumber' === $field) {
-                $value = $this->getPhoneNumber($value);
-            }
-            if ('' !== $value) {
-                $customer[$field] = $value;
+        foreach (['email' => 'email', 'first_name' => 'firstName', 'last_name' => 'lastName', 'phone' => 'phoneNumber'] as $field => $property) {
+            if (isset($billing[$field])) {
+                $customer[$property] = $billing[$field];
             }
         }
 
-        return $customer;
+        return ['customer' => $customer, 'billing' => $billing, 'shipping' => $shipping];
+    }
+
+    // $source is a WC_Customer or a WC_Order, whose values fill the fields the form left empty.
+    private function getAddressFields($source, string $type, array $posted = []): array
+    {
+        $fields = [];
+        foreach (array_keys(self::CONTACT_FIELDS + self::ADDRESS_FIELDS) as $field) {
+            $value = $this->normalizeAddressField($field, (string) ($posted[$field] ?? ''));
+            $getter = 'get_'.$type.'_'.$field;
+            if ('' === $value && is_callable([$source, $getter])) {
+                $value = $this->normalizeAddressField($field, (string) $source->{$getter}());
+            }
+            if ('' !== $value) {
+                $fields[$field] = $value;
+            }
+        }
+
+        return $fields;
+    }
+
+    private function normalizeAddressField(string $field, string $value): string
+    {
+        if ('email' === $field) {
+            return sanitize_email($value);
+        }
+
+        if ('phone' === $field) {
+            return $this->getPhoneNumber($value);
+        }
+
+        return trim($value);
     }
 
     // Voucherly keeps the number as it comes, up to 50 characters, and the methods that need it, such as Floa, normalise it themselves.
@@ -1380,26 +1428,82 @@ class voucherly extends WC_Payment_Gateway
         return substr(wc_sanitize_phone_number($phone), 0, 50);
     }
 
-    private function getUpdatePaymentCustomer(array $customer): UpdatePaymentRequestCustomer
+    /**
+     * @param PaymentBillingDetails|PaymentContactDetails $details
+     */
+    private function getPaymentContactDetails(array $fields, $details)
     {
-        $update = new UpdatePaymentRequestCustomer();
-        foreach ($customer as $field => $value) {
-            $update->{$field} = $value;
+        if ([] === $fields) {
+            return null;
         }
 
-        return $update;
+        foreach (self::CONTACT_FIELDS as $field => [$property, $length]) {
+            if (isset($fields[$field])) {
+                $details->{$property} = mb_substr($fields[$field], 0, $length);
+            }
+        }
+
+        $address = new PaymentAddress();
+        $hasAddress = false;
+        foreach (self::ADDRESS_FIELDS as $field => [$property, $length]) {
+            if (isset($fields[$field])) {
+                $address->{$property} = mb_substr($fields[$field], 0, $length);
+                $hasAddress = true;
+            }
+        }
+        if ($hasAddress) {
+            $details->address = $address;
+        }
+
+        return $details;
     }
 
-    // Billing details help some payment methods, such as Floa, fill their forms: a refusal must not stop the customer from paying.
-    private function updatePaymentCustomer(string $paymentId, array $customer)
+    private function setCreatePaymentDetails(CreatePaymentRequest $request, array $details)
+    {
+        if ([] !== $details['customer']) {
+            $customer = new CreatePaymentRequestCustomer();
+            foreach ($details['customer'] as $property => $value) {
+                $customer->{$property} = $value;
+            }
+            $request->customer = $customer;
+        }
+
+        $billingDetails = $this->getPaymentContactDetails($details['billing'], new PaymentBillingDetails());
+        if (null !== $billingDetails) {
+            $request->billingDetails = $billingDetails;
+        }
+
+        $shippingDetails = $this->getPaymentContactDetails($details['shipping'], new PaymentContactDetails());
+        if (null !== $shippingDetails) {
+            $request->shippingDetails = $shippingDetails;
+        }
+    }
+
+    // Voucherly replaces billing and shipping details whole, so an empty one is sent as null to take the old one away.
+    private function setUpdatePaymentDetails(UpdatePaymentRequest $update, array $details)
+    {
+        if ([] !== $details['customer']) {
+            $customer = new UpdatePaymentRequestCustomer();
+            foreach ($details['customer'] as $property => $value) {
+                $customer->{$property} = $value;
+            }
+            $update->customer = $customer;
+        }
+
+        $update->billingDetails = $this->getPaymentContactDetails($details['billing'], new PaymentBillingDetails());
+        $update->shippingDetails = $this->getPaymentContactDetails($details['shipping'], new PaymentContactDetails());
+    }
+
+    // The details help some payment methods, such as Floa, fill their forms: a refusal must not stop the customer from paying.
+    private function updatePaymentDetails(string $paymentId, array $details)
     {
         $update = new UpdatePaymentRequest();
-        $update->customer = $this->getUpdatePaymentCustomer($customer);
+        $this->setUpdatePaymentDetails($update, $details);
 
         try {
             $this->updatePayment($paymentId, $update);
         } catch (ApiException $e) {
-            $this->logError('Could not update the customer of payment '.$paymentId.': '.$e->getMessage());
+            $this->logError('Could not update the customer and the billing and shipping details of payment '.$paymentId.': '.$e->getMessage());
         }
     }
 
@@ -1481,13 +1585,7 @@ class voucherly extends WC_Payment_Gateway
         // No lines: a change of lines reloads the open component, which would lose what the customer typed in it.
         $update = new UpdatePaymentRequest();
         $update->metadata = ['orderId' => (string) $order->get_id()];
-        $customer = new UpdatePaymentRequestCustomer();
-        foreach (['email' => $order->get_billing_email(), 'firstName' => $order->get_billing_first_name(), 'lastName' => $order->get_billing_last_name(), 'phoneNumber' => $this->getPhoneNumber($order->get_billing_phone())] as $field => $value) {
-            if ('' !== (string) $value) {
-                $customer->{$field} = (string) $value;
-            }
-        }
-        $update->customer = $customer;
+        $this->setUpdatePaymentDetails($update, $this->getOrderDetails($order));
 
         try {
             $this->updatePayment($paymentId, $update);
@@ -1752,7 +1850,7 @@ class voucherly extends WC_Payment_Gateway
     /**
      * Helper methods to create payment request.
      */
-    private function getPaymentRequest(?WC_Order $order, array $billingCustomer = [])
+    private function getPaymentRequest(?WC_Order $order, array $details = [])
     {
         $request = new CreatePaymentRequest();
         $request->mode = PaymentMode::PAYMENT;
@@ -1778,7 +1876,7 @@ class voucherly extends WC_Payment_Gateway
                 $request->customerId = $voucherlyCustomerId;
             }
 
-            return $this->completeCartPaymentRequest($request, $billingCustomer);
+            return $this->completeCartPaymentRequest($request, $details);
         }
 
         if (isset($voucherlyCustomerId) && !empty($voucherlyCustomerId)) {
@@ -1799,19 +1897,9 @@ class voucherly extends WC_Payment_Gateway
             $request->customerId = $voucherlyCustomerId;
         }
 
-        $customer = new CreatePaymentRequestCustomer();
-        $customer->firstName = $order->get_billing_first_name();
-        $customer->lastName = $order->get_billing_last_name();
-        $customer->email = $order->get_billing_email();
-        $phoneNumber = $this->getPhoneNumber($order->get_billing_phone());
-        if ('' !== $phoneNumber) {
-            $customer->phoneNumber = $phoneNumber;
-        }
-        $request->customer = $customer;
-
+        $this->setCreatePaymentDetails($request, $this->getOrderDetails($order));
         $this->setReturnUrls($request);
 
-        $request->shippingAddress = $order->get_formatted_billing_address();
         $request->country = $order->get_billing_country();
         $request->language = explode('_', get_locale())[0];
 
@@ -1826,16 +1914,12 @@ class voucherly extends WC_Payment_Gateway
     }
 
     // The component's Payment exists before the order: the order joins it through its metadata once it is placed.
-    private function completeCartPaymentRequest(CreatePaymentRequest $request, array $billingCustomer): CreatePaymentRequest
+    private function completeCartPaymentRequest(CreatePaymentRequest $request, array $details): CreatePaymentRequest
     {
         $wcCustomer = WC()->customer;
 
-        if ([] !== $billingCustomer) {
-            $customer = new CreatePaymentRequestCustomer();
-            foreach ($billingCustomer as $field => $value) {
-                $customer->{$field} = $value;
-            }
-            $request->customer = $customer;
+        if ([] !== $details) {
+            $this->setCreatePaymentDetails($request, $details);
         }
 
         $this->setReturnUrls($request);
