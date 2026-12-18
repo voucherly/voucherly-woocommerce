@@ -112,3 +112,5 @@ li[class*="payment_method_voucherly_"] .voucherly_icon {
 }
 /* Some themes give every div display:block, which overrides the hidden attribute. */
 .voucherly-component[hidden] { display: none !important; }
+/* An unticked invoice box is the receipt, so WooCommerce's "(optional)" is left out. */
+.voucherly-invoice-request .optional { display: none; }

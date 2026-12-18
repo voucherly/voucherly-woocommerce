@@ -41,6 +41,9 @@ function voucherly_init()
 
     require_once __DIR__.'/includes/class-voucherly-gateway-row.php';
 
+    require_once __DIR__.'/includes/class-voucherly-invoice-fields.php';
+    Voucherly_Invoice_Fields::register();
+
     // Make the Voucherly gateway available to WC.
     add_filter('woocommerce_payment_gateways', 'voucherly_add_gateway', 15);
     function voucherly_add_gateway($methods)

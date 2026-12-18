@@ -12,7 +12,8 @@
 * The billing and shipping details of the order, kept up to date as the customer fills them in, go to Voucherly with the payment and prefill the forms of payment methods such as Floa
 * Remove the "Finalize unhandled payments" cron and its settings: Voucherly refunds a payment whose callback fails, so no paid payment is left behind an unpaid order
 * New "Confirm the payment" setting: confirm every Voucherly payment as soon as the customer pays, or when the order reaches a chosen status and cancel it when the order is cancelled before; left empty, the auto-confirm of the Voucherly Dashboard applies as before
-* Update voucherly/voucherly-php-sdk to 2.4.0
+* When Voucherly issues receipts and invoices for the merchant, the customer can ask for the invoice among the billing details, with the tax code of a private person or the VAT number, SDI code and PEC of a business; Voucherly issues the invoice, or the receipt when none is asked, and the order keeps the invoice data
+* Update voucherly/voucherly-php-sdk to 2.5.0
 
 = 1.4.0 =
 * Title and description of the payment method can be changed in the settings, for both the classic and the block checkout

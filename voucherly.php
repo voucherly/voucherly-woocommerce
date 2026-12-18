@@ -65,6 +65,9 @@ class voucherly extends WC_Payment_Gateway
 
     private const ADDRESS_FIELDS = ['address_1' => ['line1', 200], 'address_2' => ['line2', 200], 'postcode' => ['postalCode', 20], 'city' => ['city', 100], 'state' => ['province', 50], 'country' => ['country', 2]];
 
+    // Voucherly_Invoice_Fields::getOrderValues() already cuts them to the lengths Voucherly accepts.
+    private const INVOICE_FIELDS = ['tax_code' => 'taxCode', 'vat_number' => 'vatNumber', 'sdi' => 'sdi', 'pec' => 'pec'];
+
     private const GATEWAYS_GENERATION_OPTION = 'voucherly_gateways_generation';
 
     // The gateway selection of each store, read once per request.
@@ -288,7 +291,18 @@ class voucherly extends WC_Payment_Gateway
             $this->logError('Order id - '.$order->get_id().' - Could not create the payment: '.$e->getMessage());
 
             // WooCommerce shows the message of the exception to the customer.
+            $invoiceMessage = $e instanceof ApiException ? Voucherly_Invoice_Fields::getApiErrorMessage($e) : null;
+            if (null !== $invoiceMessage) {
+                throw new Exception(esc_html($invoiceMessage));
+            }
+
             throw $e;
+        }
+
+        // The customer completes the invoice data here, where the order keeps them, rather than on the hosted page; the unpaid Payment expires on its own.
+        $invoiceMessage = self::getInvoiceMissingMessage($payment);
+        if (null !== $invoiceMessage) {
+            throw new Exception(esc_html($invoiceMessage));
         }
 
         try {
@@ -815,12 +829,18 @@ class voucherly extends WC_Payment_Gateway
                 update_user_meta(get_current_user_id(), $this->getVoucherlyCustomerUserMetaKey(), $payment->customerId);
             }
 
-            $this->linkPaymentToOrder($payment->id, $order);
+            $payment = $this->linkPaymentToOrder($payment->id, $order);
         } catch (Exception $e) {
             $this->logError('Order id - '.$order->get_id().' - Could not join the order to the checkout payment: '.$e->getMessage());
 
             // WooCommerce shows the message of the exception to the customer.
             throw new Exception(esc_html($this->getCustomerMessage($e)));
+        }
+
+        // The order stays pending and the next attempt reuses it.
+        $invoiceMessage = self::getInvoiceMissingMessage($payment);
+        if (null !== $invoiceMessage) {
+            throw new Exception(esc_html($invoiceMessage));
         }
 
         return [
@@ -1022,6 +1042,25 @@ class voucherly extends WC_Payment_Gateway
     public function hasPartialPayment(): bool
     {
         return null !== $this->getPaidSessionPayment();
+    }
+
+    // The invoice availability depends on the merchant and the environment only, so the list without a store tells it.
+    public static function refreshInvoiceAvailability()
+    {
+        $settings = (array) get_option('woocommerce_voucherly_settings', []);
+        $environment = 'yes' === ($settings['sandbox'] ?? 'no') ? 'sand' : 'live';
+        $apiKey = (string) ($settings['apiKey_'.$environment] ?? '');
+        if ('' === $apiKey) {
+            return;
+        }
+
+        try {
+            Voucherly_Invoice_Fields::rememberAvailability(self::createVoucherlyClient($apiKey)->paymentGateways->list());
+        } catch (Exception $e) {
+            if (function_exists('wc_get_logger')) {
+                wc_get_logger()->error('Could not read the invoice availability: '.$e->getMessage(), ['source' => 'voucherly']);
+            }
+        }
     }
 
     /**
@@ -1398,9 +1437,12 @@ class voucherly extends WC_Payment_Gateway
         return $this->getPaymentDetails($billing, $shipping);
     }
 
+    // The invoice data travel only with the order's details: the order is the one place the customer's choice of receipt or invoice is final.
     private function getOrderDetails(WC_Order $order): array
     {
-        return $this->getPaymentDetails($this->getAddressFields($order, 'billing'), $order->has_shipping_address() ? $this->getAddressFields($order, 'shipping') : []);
+        $billing = $this->getAddressFields($order, 'billing') + Voucherly_Invoice_Fields::getOrderValues($order);
+
+        return $this->getPaymentDetails($billing, $order->has_shipping_address() ? $this->getAddressFields($order, 'shipping') : []);
     }
 
     private function getPaymentDetails(array $billing, array $shipping): array
@@ -1479,6 +1521,14 @@ class voucherly extends WC_Payment_Gateway
         }
         if ($hasAddress) {
             $details->address = $address;
+        }
+
+        if ($details instanceof PaymentBillingDetails) {
+            foreach (self::INVOICE_FIELDS as $field => $property) {
+                if (isset($fields[$field])) {
+                    $details->{$property} = $fields[$field];
+                }
+            }
         }
 
         return $details;
@@ -1606,7 +1656,7 @@ class voucherly extends WC_Payment_Gateway
         return $update;
     }
 
-    private function linkPaymentToOrder(string $paymentId, WC_Order $order)
+    private function linkPaymentToOrder(string $paymentId, WC_Order $order): Payment
     {
         // No lines: a change of lines reloads the open component, which would lose what the customer typed in it.
         $update = new UpdatePaymentRequest();
@@ -1614,7 +1664,7 @@ class voucherly extends WC_Payment_Gateway
         $this->setUpdatePaymentDetails($update, $this->getOrderDetails($order));
 
         try {
-            $this->updatePayment($paymentId, $update);
+            return $this->updatePayment($paymentId, $update);
         } catch (ApiException $e) {
             if (409 !== $e->getStatusCode() || 'PAYMENT_IN_PROGRESS' !== $e->getErrorCode()) {
                 throw $e;
@@ -1623,13 +1673,20 @@ class voucherly extends WC_Payment_Gateway
             // Once part of the Payment is paid only its metadata can change, and the callback needs nothing else.
             $metadataOnly = new UpdatePaymentRequest();
             $metadataOnly->metadata = $update->metadata;
-            $this->updatePayment($paymentId, $metadataOnly);
+
+            return $this->updatePayment($paymentId, $metadataOnly);
         }
     }
 
     private function updatePayment(string $paymentId, UpdatePaymentRequest $update): Payment
     {
         return $this->getVoucherlyClient()->payments->update($paymentId, $update);
+    }
+
+    // Voucherly starts no transaction while the invoice lacks data, so the customer completes the billing details before leaving the checkout.
+    private static function getInvoiceMissingMessage(Payment $payment): ?string
+    {
+        return Voucherly_Invoice_Fields::getMissingMessage(null !== $payment->invoice ? (array) ($payment->invoice->missing ?? []) : []);
     }
 
     private function getCustomerMessage(Exception $e): string
@@ -1640,6 +1697,11 @@ class voucherly extends WC_Payment_Gateway
 
         if ($e instanceof ApiException && 'PAYMENT_IN_PROGRESS' === $e->getErrorCode()) {
             return $this->getPaidCartChangedMessage();
+        }
+
+        $invoiceMessage = $e instanceof ApiException ? Voucherly_Invoice_Fields::getApiErrorMessage($e) : null;
+        if (null !== $invoiceMessage) {
+            return $invoiceMessage;
         }
 
         return __('This payment method is not available right now. Try again in a moment or choose another method.', 'voucherly');
@@ -1818,7 +1880,10 @@ class voucherly extends WC_Payment_Gateway
             $params->{$name} = $value;
         }
 
-        return $client->paymentGateways->list($params);
+        $list = $client->paymentGateways->list($params);
+        Voucherly_Invoice_Fields::rememberAvailability($list);
+
+        return $list;
     }
 
     private static function getPaymentGatewayConfigurationId(PaymentGatewayList $list): ?string
