@@ -82,6 +82,12 @@ li.wc_payment_method[class*="payment_method_voucherly_"] {
     column-gap: .5em;
 }
 
+/* The clearfix WooCommerce gives every li would be a flex item, and the gap after it would push the radio off the component's edge. */
+li.wc_payment_method[class*="payment_method_voucherly_"]::before,
+li.wc_payment_method[class*="payment_method_voucherly_"]::after {
+    display: none !important;
+}
+
 li.wc_payment_method[class*="payment_method_voucherly_"] > label {
     flex: 1;
     display: flex;
@@ -92,6 +98,20 @@ li.wc_payment_method[class*="payment_method_voucherly_"] > label {
 
 li.wc_payment_method[class*="payment_method_voucherly_"] > .payment_box {
     flex-basis: 100%;
+}
+
+/* The component draws its own card, so the box and arrow that WooCommerce and themes give every payment_box would frame it twice. */
+#payment li.wc_payment_method[class*="payment_method_voucherly_"] > .payment_box {
+    background: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: .5rem 0 1rem !important;
+}
+
+#payment li.wc_payment_method[class*="payment_method_voucherly_"] > .payment_box::before,
+#payment li.wc_payment_method[class*="payment_method_voucherly_"] > .payment_box::after {
+    display: none !important;
 }
 
 li.wc_payment_method[class*="payment_method_voucherly_"] .voucherly_row_icons {
