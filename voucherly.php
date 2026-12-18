@@ -2119,14 +2119,18 @@ class voucherly extends WC_Payment_Gateway
             $lineProduct->variant = wc_get_formatted_cart_item_data($item, true);
             $lineProduct->image = (string) wp_get_attachment_image_url(get_post_thumbnail_id($item['product_id']), 'full');
 
-            $line = new PaymentLineRequest();
-            $line->unitAmount = round($product->get_regular_price() * 100);
-
             $taxable = $product->is_taxable();
+            $regularPrice = '' !== $product->get_regular_price() ? $product->get_regular_price() : $product->get_price();
+
+            // Both amounts include tax, otherwise a shop with prices entered excluding tax sends a negative discount, which Voucherly refuses.
+            $unitPrice = $taxable ? wc_get_price_including_tax($product, ['price' => $regularPrice]) : $regularPrice;
             $unitDiscountedPrice = $taxable ? wc_get_price_including_tax($product) : $product->get_price();
-            $unitDiscountedAmount = round($unitDiscountedPrice * 100);
+            $unitDiscountedAmount = (int) round($unitDiscountedPrice * 100);
+
+            $line = new PaymentLineRequest();
+            $line->quantity = (int) $item['quantity'];
+            $line->unitAmount = max((int) round($unitPrice * 100), $unitDiscountedAmount);
             $line->unitDiscountAmount = $line->unitAmount - $unitDiscountedAmount;
-            $line->quantity = $item['quantity'];
 
             $lineProduct->lineType = $this->isFoodProduct($item['product_id']) ? LineType::FOOD : LineType::NON_FOOD;
 
