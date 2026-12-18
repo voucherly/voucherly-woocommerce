@@ -734,6 +734,7 @@ class voucherly extends WC_Payment_Gateway
             'cancelLabel' => __('Cancel the payment', 'voucherly'),
             'cancelConfirm' => __('Cancel the payment? We refund what you already paid.', 'voucherly'),
             'savedCardUnavailableMessage' => __('You cannot use this saved card right now. Try another card or another method.', 'voucherly'),
+            'walletUnavailableMessage' => __('This payment method is not available on this device. Choose another method.', 'voucherly'),
         ];
     }
 

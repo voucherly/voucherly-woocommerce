@@ -111,8 +111,17 @@ import { canPayWithRow } from '../express';
 			window.Voucherly.destroyComponent( 'express' );
 			expressMounted = null;
 		}
-		$( '#voucherly-wallet' ).remove();
+		$( '#voucherly-wallet, .voucherly-wallet-unavailable' ).remove();
 		$( '#place_order' ).show();
+	}
+
+	// Voucherly.js reports 0 when the provider shows no button on this device, and leaves its frame's space empty.
+	function showWalletUnavailable( unavailable ) {
+		$( '.voucherly-wallet-unavailable' ).remove();
+		$( '#voucherly-wallet' ).prop( 'hidden', unavailable );
+		if ( unavailable ) {
+			$( '#voucherly-wallet' ).after( $( '<div class="woocommerce-info voucherly-wallet-unavailable" role="status"></div>' ).text( cfg.walletUnavailableMessage ) );
+		}
 	}
 
 	function mountElement( row, paymentId ) {
@@ -209,6 +218,7 @@ import { canPayWithRow } from '../express';
 		}
 
 		window.Voucherly.destroyComponent( 'express' );
+		showWalletUnavailable( false );
 		window.Voucherly.initExpress(
 			{
 				publicKey: cfg.publicKey,
@@ -219,6 +229,9 @@ import { canPayWithRow } from '../express';
 				returnUrl: cfg.returnUrl,
 				onWalletClick: walletFormIsComplete,
 				onWalletConfirm: placeWalletOrder,
+				onResize( height ) {
+					showWalletUnavailable( 0 === height );
+				},
 				onPaymentPartialComplete: onPartial,
 				onPaymentError: onError,
 			},

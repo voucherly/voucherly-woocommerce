@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-16T03:31:45+00:00\n"
+"POT-Creation-Date: 2026-12-18T19:48:26+00:00\n"
 "Project-Id-Version: Voucherly 1.5.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/voucherly\n"
 "X-Domain: voucherly\n"
@@ -36,253 +36,377 @@ msgstr ""
 msgid "https://voucherly.it/"
 msgstr ""
 
-#: voucherly.php:124
+#: includes/class-voucherly-invoice-fields.php:81
+#: includes/class-voucherly-invoice-fields.php:96
+#: includes/class-voucherly-invoice-fields.php:104
+msgid "Invoice"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:143
+msgid "the company name, or the first and last name"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:144
+msgid "the VAT number or the tax code"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:145
+msgid "address, postcode, city and province"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:146
+msgid "the email address"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:147
+msgid "a valid SDI code"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:148
+msgid "a valid PEC address"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:153
+msgid "the billing details"
+msgstr ""
+
+#. translators: %s is the list of the billing details the invoice lacks
+#: includes/class-voucherly-invoice-fields.php:161
+#, php-format
+msgid "To get the invoice, add to the billing details %s."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:170
+msgid "Check the billing details to get the invoice."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:181
+msgid "The tax code is not valid."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:184
+msgid "The VAT number is not valid."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:187
+msgid "The SDI code has 7 letters and digits."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:190
+msgid "The PEC address is not valid."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:193
+msgid "Enter a valid email address in the billing details to get the invoice."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:198
+msgid "Check the name or the company name in the billing details to get the invoice."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:201
+msgid "An Italian postcode has 5 digits."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:204
+msgid "Choose the province in the billing details."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:207
+msgid "Enter address, postcode, city and province in the billing details to get the invoice."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:240
+#: includes/class-voucherly-invoice-fields.php:242
+#: includes/class-voucherly-invoice-fields.php:314
+msgid "I want an invoice"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:250
+#: includes/class-voucherly-invoice-fields.php:323
+#: includes/class-voucherly-invoice-fields.php:469
+msgid "Invoice to"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:377
+msgid "Choose whether the invoice is to a private person or to a business."
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:522
+msgid "Private person"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:523
+msgid "Business"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:531
+msgid "Tax code (codice fiscale)"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:534
+msgid "VAT number (partita IVA)"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:537
+msgid "SDI code"
+msgstr ""
+
+#: includes/class-voucherly-invoice-fields.php:540
+msgid "PEC"
+msgstr ""
+
+#: voucherly.php:128
 msgid "Enable/Disable"
 msgstr ""
 
-#: voucherly.php:126
+#: voucherly.php:130
 msgid "Enable Voucherly"
 msgstr ""
 
 #. translators: %s is replaced with Voucherly Dashboard link
-#: voucherly.php:133
-#: voucherly.php:139
+#: voucherly.php:137
+#: voucherly.php:143
 #, php-format
 msgid "Locate API key in developer section on <a href=\"%s\" target=\"_blank\">Voucherly Dashboard</a>."
 msgstr ""
 
 #. translators: %s is replaced with Voucherly Dashboard link
-#: voucherly.php:145
-#: voucherly.php:151
+#: voucherly.php:149
+#: voucherly.php:155
 #, php-format
 msgid "Required by Voucherly components. Locate it in developer section on <a href=\"%s\" target=\"_blank\">Voucherly Dashboard</a>."
 msgstr ""
 
-#: voucherly.php:154
+#: voucherly.php:158
 msgid "Sandbox"
 msgstr ""
 
-#: voucherly.php:155
+#: voucherly.php:159
 msgid "Sandbox Mode"
 msgstr ""
 
-#: voucherly.php:158
+#: voucherly.php:162
 msgid "Sandbox Mode can be used to test payments."
 msgstr ""
 
-#: voucherly.php:161
+#: voucherly.php:165
 msgid "Checkout"
 msgstr ""
 
-#: voucherly.php:165
+#: voucherly.php:169
 msgid "Voucherly components (recommended)"
 msgstr ""
 
-#: voucherly.php:166
+#: voucherly.php:170
 msgid "Hosted checkout"
 msgstr ""
 
-#: voucherly.php:168
+#: voucherly.php:172
 msgid "With Voucherly components each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop. With the hosted checkout the customer leaves the shop and pays on the Voucherly page."
 msgstr ""
 
-#: voucherly.php:171
-msgid "Title"
-msgstr ""
-
 #: voucherly.php:175
-msgid "Name of the payment method shown to the customer at checkout."
-msgstr ""
-
-#: voucherly.php:178
-msgid "Description"
-msgstr ""
-
-#: voucherly.php:182
-msgid "Text shown to the customer at checkout when the payment method is selected."
-msgstr ""
-
-#: voucherly.php:185
-msgid "Payment method logos"
-msgstr ""
-
-#: voucherly.php:186
-msgid "Show the logos of the payment methods at checkout"
-msgstr ""
-
-#: voucherly.php:192
-msgid "Category for food products"
-msgstr ""
-
-#: voucherly.php:196
-msgid "Select the category that determines whether a product qualifies as food (eligible for meal voucher payment). If no category is selected, all products will be considered food."
-msgstr ""
-
-#: voucherly.php:199
-msgid "Categories excluded from meal vouchers"
-msgstr ""
-
-#: voucherly.php:204
-msgid "Products in these categories are never considered food, even when they also belong to the category for food products."
-msgstr ""
-
-#: voucherly.php:207
-msgid "Shipping as food"
-msgstr ""
-
-#: voucherly.php:208
-msgid "Consider shipping as food"
-msgstr ""
-
-#: voucherly.php:211
-msgid "If shipping is considered food, the customer can pay for it with meal vouchers."
-msgstr ""
-
-#: voucherly.php:214
 msgid "Confirm the payment"
 msgstr ""
 
-#: voucherly.php:217
+#: voucherly.php:178
 msgid "On payment"
 msgstr ""
 
-#: voucherly.php:218
+#: voucherly.php:179
 msgid "Leave empty to follow the auto-confirm set on the Voucherly Dashboard. With \"On payment\" Voucherly confirms the payment as soon as the customer pays. With an order status the payment is confirmed when the order reaches that status, and an order cancelled before cancels the payment and refunds what was already charged. A card authorization expires after a few days: a payment confirmed later is not collected."
 msgstr ""
 
+#: voucherly.php:182
+msgid "Title"
+msgstr ""
+
+#: voucherly.php:186
+msgid "Name of the payment method shown to the customer at checkout."
+msgstr ""
+
+#: voucherly.php:189
+msgid "Description"
+msgstr ""
+
+#: voucherly.php:193
+msgid "Text shown to the customer at checkout when the payment method is selected."
+msgstr ""
+
+#: voucherly.php:196
+msgid "Payment method logos"
+msgstr ""
+
+#: voucherly.php:197
+msgid "Show the logos of the payment methods at checkout"
+msgstr ""
+
+#: voucherly.php:203
+msgid "Category for food products"
+msgstr ""
+
+#: voucherly.php:207
+msgid "Select the category that determines whether a product qualifies as food (eligible for meal voucher payment). If no category is selected, all products will be considered food."
+msgstr ""
+
+#: voucherly.php:210
+msgid "Categories excluded from meal vouchers"
+msgstr ""
+
+#: voucherly.php:215
+msgid "Products in these categories are never considered food, even when they also belong to the category for food products."
+msgstr ""
+
+#: voucherly.php:218
+msgid "Shipping as food"
+msgstr ""
+
+#: voucherly.php:219
+msgid "Consider shipping as food"
+msgstr ""
+
+#: voucherly.php:222
+msgid "If shipping is considered food, the customer can pay for it with meal vouchers."
+msgstr ""
+
 #. translators: %s is replaced with Voucherly Dashboard link
-#: voucherly.php:537
+#: voucherly.php:552
 #, php-format
 msgid "Voucherly is not correctly configured, get an API key in developer section on <a href=\"%s\" target=\"_blank\">Voucherly Dashboard</a>."
 msgstr ""
 
 #. translators: %s is replaced with form label (Publishable key live or Publishable key sandbox)
-#: voucherly.php:577
+#: voucherly.php:592
 #, php-format
 msgid "Voucherly components need the \"%s\": enter it, or choose the hosted checkout."
 msgstr ""
 
-#: voucherly.php:667
+#: voucherly.php:682
 msgid "Pay with meal vouchers"
 msgstr ""
 
-#: voucherly.php:712
-#: voucherly.php:731
-#: voucherly.php:1642
+#: voucherly.php:727
+#: voucherly.php:747
+#: voucherly.php:1708
 msgid "This payment method is not available right now. Try again in a moment or choose another method."
 msgstr ""
 
-#: voucherly.php:713
+#: voucherly.php:728
 msgid "You already paid part of the order. Choose how to pay the rest."
 msgstr ""
 
-#: voucherly.php:714
+#: voucherly.php:729
 msgid "Choose how to pay."
 msgstr ""
 
 #. translators: %s is the list of checkout fields still empty
-#: voucherly.php:716
+#: voucherly.php:731
 #, php-format
 msgid "Fill in %s."
 msgstr ""
 
-#: voucherly.php:717
+#: voucherly.php:732
 msgid "We could not take your order. Check the details on this page."
 msgstr ""
 
-#: voucherly.php:719
+#: voucherly.php:734
 msgid "Cancel the payment"
 msgstr ""
 
-#: voucherly.php:720
+#: voucherly.php:735
 msgid "Cancel the payment? We refund what you already paid."
 msgstr ""
 
-#: voucherly.php:721
+#: voucherly.php:736
 msgid "You cannot use this saved card right now. Try another card or another method."
 msgstr ""
 
+#: voucherly.php:737
+msgid "This payment method is not available on this device. Choose another method."
+msgstr ""
+
 #. translators: %1$s is the amount already paid, %2$s the amount still to pay
-#: voucherly.php:759
+#: voucherly.php:775
 #, php-format
 msgid "You already paid %1$s. %2$s is left to pay. Choose how to pay the rest."
 msgstr ""
 
-#: voucherly.php:789
+#: voucherly.php:805
 msgid "Payment cancelled. We will soon refund what you already paid."
 msgstr ""
 
 #. translators: %s is the amount the customer can spend with this payment method
-#: voucherly.php:929
-#: voucherly.php:952
+#: voucherly.php:951
+#: voucherly.php:974
 #, php-format
 msgid "%s available"
 msgstr ""
 
 #. translators: %s is the customer's Voucherly credit, all of it topped up with meal vouchers
-#: voucherly.php:943
+#: voucherly.php:965
 #, php-format
 msgid "%s available in meal vouchers, food only"
 msgstr ""
 
 #. translators: %1$s is the customer's Voucherly credit, %2$s the part of it topped up with meal vouchers
-#: voucherly.php:948
+#: voucherly.php:970
 #, php-format
 msgid "%1$s available, %2$s of it in meal vouchers, food only"
 msgstr ""
 
-#: voucherly.php:1120
+#: voucherly.php:1161
 msgid "The customer cancelled the Voucherly payment at checkout."
 msgstr ""
 
 #. translators: %s is the amount already paid
-#: voucherly.php:1136
+#: voucherly.php:1177
 #, php-format
 msgid "You already paid %s. To finish paying, put the cart back as it was."
 msgstr ""
 
-#: voucherly.php:1635
+#: voucherly.php:1696
 msgid "Your cart has changed. Check it and pay again."
 msgstr ""
 
-#: voucherly.php:1708
+#: voucherly.php:1774
 msgid "Voucherly payment confirmed."
 msgstr ""
 
 #. translators: %s is replaced with the error returned by Voucherly or with the status of the payment
-#: voucherly.php:1715
+#: voucherly.php:1781
 #, php-format
 msgid "Voucherly could not confirm the payment: %s"
 msgstr ""
 
-#: voucherly.php:1739
+#: voucherly.php:1805
 msgid "Voucherly payment cancelled before the confirmation: nothing was charged."
 msgstr ""
 
 #. translators: %s is replaced with the refunded amount
-#: voucherly.php:1742
+#: voucherly.php:1808
 #, php-format
 msgid "Voucherly payment cancelled before the confirmation: %s already charged is refunded."
 msgstr ""
 
 #. translators: %s is replaced with the error returned by Voucherly or with the status of the payment
-#: voucherly.php:1751
+#: voucherly.php:1817
 #, php-format
 msgid "Voucherly could not cancel the payment: %s"
 msgstr ""
 
 #. translators: %s is replaced with the error returned by the Voucherly API or by the connection
-#: voucherly.php:1783
+#: voucherly.php:1849
 #, php-format
 msgid "Voucherly did not respond. %s"
 msgstr ""
 
 #. translators: %s is replaced with form label (API key)
-#: voucherly.php:1797
+#: voucherly.php:1863
 #, php-format
 msgid "The \"%s\" is invalid"
 msgstr ""
 
-#: woocommerce-gateway-voucherly.php:134
+#: woocommerce-gateway-voucherly.php:137
 msgid "Settings"
 msgstr ""

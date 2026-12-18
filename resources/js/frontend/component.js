@@ -404,6 +404,8 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 	const attempt = useRef( null );
 	// From the approval in the sheet to the outcome, the button stays live while WooCommerce marks itself busy: a 3D Secure challenge opens inside it.
 	const [ paying, setPaying ] = useState( false );
+	// The row's canMakePayment cannot be taken back once Blocks has listed it, so a wallet that draws no button on this device says so in its place.
+	const [ noButton, setNoButton ] = useState( false );
 
 	const details = useCheckoutDetails();
 	const cartTotal = billing && billing.cartTotal ? billing.cartTotal.value : 0;
@@ -497,6 +499,7 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 				}
 
 				window.Voucherly.destroyComponent( 'express' );
+				setNoButton( false );
 				window.Voucherly.initExpress(
 					{
 						publicKey: config.publicKey,
@@ -507,6 +510,8 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 						returnUrl: config.returnUrl,
 						onWalletClick: formIsComplete,
 						onWalletConfirm: placeOrder,
+						// Voucherly.js reports 0 when the provider shows no button on this device, and leaves its frame's space empty.
+						onResize: ( height ) => setNoButton( 0 === height ),
 						onPaymentPartialComplete: () => {
 							settleAttempt( handBackResponse( config.partialMessage, emitResponse.responseTypes.ERROR, context ) );
 							dispatch( 'wc/store/cart' ).invalidateResolutionForStore();
@@ -580,7 +585,12 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 	return (
 		<>
 			<PaymentNotice config={ config } context={ context } />
-			<div className={ 'voucherly-wallet' + ( disabled && ! paying ? ' is-disabled' : '' ) } id={ containerId } hidden={ !! blocked } />
+			<div className={ 'voucherly-wallet' + ( disabled && ! paying ? ' is-disabled' : '' ) } id={ containerId } hidden={ !! blocked || noButton } />
+			{ noButton && ! blocked && (
+				<div className="wc-block-components-notice-banner is-info voucherly-wallet-unavailable" role="status">
+					<div className="wc-block-components-notice-banner__content">{ config.walletUnavailableMessage }</div>
+				</div>
+			) }
 		</>
 	);
 };
