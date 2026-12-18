@@ -4,7 +4,7 @@ Tags: voucherly, meal vouchers, buoni pasto, welfare, payments
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.5.0
+Stable tag: 1.5.1
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -98,6 +98,11 @@ Yes. With Voucherly components a customer can pay part of the order with meal vo
 Payment buttons that other plugins show outside the checkout, such as express buttons on the cart or product page, create the order on their own and do not know about the partial payment: a customer who uses one after paying part with Voucherly pays the whole order again. If you use Voucherly for meal vouchers, the safest setup is to keep Voucherly as the only payment method, or to turn off express buttons outside the checkout.
 
 == Changelog ==
+= 1.5.1 =
+* Fix the payment refused by Voucherly, in both the hosted checkout and Voucherly components, on shops with prices entered excluding tax
+* Voucherly components are drawn without the box and arrow that WooCommerce and themes such as Astra put around payment methods
+* When Apple Pay or Google Pay shows no button on the customer's device, the express row says so and asks to choose another method
+
 = 1.5.0 =
 * New Checkout setting: with Voucherly components, the default on a new install, each Voucherly payment method gets its own row at checkout and the customer pays without leaving the shop, in both the classic and the block checkout; shops that update keep the hosted checkout
 * Meal vouchers share one "Pay with meal vouchers" row; names, logos and order of the rows come from Voucherly
