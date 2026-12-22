@@ -40,12 +40,13 @@ const usePaymentState = () => {
 	return state;
 };
 
-let pendingDetails = null;
+let pendingKey = null;
 
-const requestPayment = ( config, details ) => {
+const requestPayment = ( config, details, cart ) => {
+	const key = details + cart;
 	if ( pending ) {
-		// Concurrent requests would each create a Payment, so newer billing and shipping details wait for the request in flight.
-		return pendingDetails === details ? pending : pending.catch( () => {} ).then( () => requestPayment( config, details ) );
+		// Concurrent requests would each create a Payment, so a newer cart or newer billing and shipping details wait for the request in flight.
+		return pendingKey === key ? pending : pending.catch( () => {} ).then( () => requestPayment( config, details, cart ) );
 	}
 
 	const body = new FormData();
@@ -53,7 +54,7 @@ const requestPayment = ( config, details ) => {
 	Object.entries( JSON.parse( details ) ).forEach( ( [ type, address ] ) =>
 		Object.entries( address ).forEach( ( [ field, value ] ) => body.append( type + '[' + field + ']', value ) )
 	);
-	pendingDetails = details;
+	pendingKey = key;
 
 	pending = fetch( config.ajaxUrl, { method: 'POST', body, credentials: 'same-origin' } )
 		.then( ( response ) => response.json() )
@@ -110,6 +111,29 @@ const useCheckoutDetails = () => {
 
 		return () => clearTimeout( timer );
 	}, [ details ] );
+
+	return settled;
+};
+
+// Blocks gives payment methods the new total while the Store API is still changing the cart, so the session Payment is asked for only once the cart has settled.
+const useSettledCart = () => {
+	const cart = useSelect( ( storeSelect ) => {
+		const store = storeSelect( 'wc/store/cart' );
+		if ( store.hasPendingItemsOperations() || store.isApplyingCoupon() || store.isRemovingCoupon() || store.isShippingRateBeingSelected() || store.isCustomerDataUpdating() ) {
+			return null;
+		}
+
+		const data = store.getCartData();
+
+		return JSON.stringify( [ data.totals.total_price, data.items.map( ( item ) => [ item.key, item.quantity ] ) ] );
+	}, [] );
+	const [ settled, setSettled ] = useState( cart );
+
+	useEffect( () => {
+		if ( null !== cart ) {
+			setSettled( cart );
+		}
+	}, [ cart ] );
 
 	return settled;
 };
@@ -217,7 +241,7 @@ const savedCardId = ( token ) => {
 };
 
 // With a saved card chosen in WooCommerce's own list, the component stays hidden and pays that card on the same Payment.
-const RowContent = ( { config, row, billing, eventRegistration, emitResponse, onSubmit, saved = false, token } ) => {
+const RowContent = ( { config, row, eventRegistration, emitResponse, onSubmit, saved = false, token } ) => {
 	const containerId = 'voucherly-component-voucherly_' + row.id;
 	const tokenRef = useRef( token );
 	tokenRef.current = token;
@@ -227,7 +251,7 @@ const RowContent = ( { config, row, billing, eventRegistration, emitResponse, on
 	submitRef.current = onSubmit;
 
 	const details = useCheckoutDetails();
-	const cartTotal = billing.cartTotal ? billing.cartTotal.value : 0;
+	const cart = useSettledCart();
 	const { blocked, generation } = usePaymentState();
 
 	const settle = ( response ) => {
@@ -239,8 +263,11 @@ const RowContent = ( { config, row, billing, eventRegistration, emitResponse, on
 
 	useEffect( () => {
 		let cancelled = false;
+		if ( null === cart ) {
+			return;
+		}
 
-		requestPayment( config, details )
+		requestPayment( config, details, cart )
 			.then( ( paymentId ) => {
 				// A changed cart updates the same Payment, and the component reloads it by itself.
 				if ( cancelled || ( mounted && mounted.containerId === containerId && mounted.paymentId === paymentId ) ) {
@@ -310,7 +337,7 @@ const RowContent = ( { config, row, billing, eventRegistration, emitResponse, on
 		return () => {
 			cancelled = true;
 		};
-	}, [ cartTotal, generation, details ] );
+	}, [ cart, generation, details ] );
 
 	useEffect(
 		() => () => {
@@ -394,7 +421,7 @@ const lastCheckoutError = () => {
 };
 
 // Takes the place of Place order on a wallet row: the sheet opens on the customer's click, and the order is placed once the customer approves in it.
-const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, onSubmit, validate, disabled } ) => {
+const WalletButton = ( { config, row, eventRegistration, emitResponse, onSubmit, validate, disabled } ) => {
 	const containerId = 'voucherly-wallet-voucherly_' + row.id;
 	const submitRef = useRef( onSubmit );
 	submitRef.current = onSubmit;
@@ -408,7 +435,7 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 	const [ noButton, setNoButton ] = useState( false );
 
 	const details = useCheckoutDetails();
-	const cartTotal = billing && billing.cartTotal ? billing.cartTotal.value : 0;
+	const cart = useSettledCart();
 	const context = emitResponse.noticeContexts.PAYMENTS;
 	const { blocked, generation } = usePaymentState();
 
@@ -491,8 +518,11 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 
 	useEffect( () => {
 		let cancelled = false;
+		if ( null === cart ) {
+			return;
+		}
 
-		requestPayment( config, details )
+		requestPayment( config, details, cart )
 			.then( ( paymentId ) => {
 				if ( cancelled || ( expressMounted && expressMounted.containerId === containerId && expressMounted.paymentId === paymentId ) ) {
 					return;
@@ -546,7 +576,7 @@ const WalletButton = ( { config, row, billing, eventRegistration, emitResponse, 
 		return () => {
 			cancelled = true;
 		};
-	}, [ cartTotal, generation, details ] );
+	}, [ cart, generation, details ] );
 
 	useEffect(
 		() => () => {
@@ -607,13 +637,20 @@ const MealVoucherNote = () => {
 	return summary ? <small className="voucherly_row_note">{ summary.text }</small> : null;
 };
 
+const BalanceNote = ( { config, noteKey } ) => {
+	const notes = useSelect( ( storeSelect ) => storeSelect( 'wc/store/cart' ).getCartData().extensions?.voucherly, [] );
+	const note = notes ? notes[ noteKey ] : config[ noteKey ];
+
+	return note ? <small className="voucherly_row_note">{ note }</small> : null;
+};
+
 const RowLabel = ( { config, row } ) => (
 	<span className="voucherly_row_label">
 		<span className="voucherly_row_title">
 			<span>{ decodeEntities( row.name ) }</span>
 			{ row.id === 'MealVoucher' && <MealVoucherNote /> }
-			{ row.id === 'WALLET' && config.walletNote && <small className="voucherly_row_note">{ config.walletNote }</small> }
-			{ row.id === 'PREPAID' && config.prepaidNote && <small className="voucherly_row_note">{ config.prepaidNote }</small> }
+			{ row.id === 'WALLET' && <BalanceNote config={ config } noteKey="walletNote" /> }
+			{ row.id === 'PREPAID' && <BalanceNote config={ config } noteKey="prepaidNote" /> }
 		</span>
 		{ row.icons.length > 0 && (
 			<span className="voucherly_row_icons">

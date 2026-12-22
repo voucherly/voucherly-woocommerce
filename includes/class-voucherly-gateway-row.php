@@ -5,12 +5,15 @@ defined('ABSPATH') || exit;
 // One checkout row of Voucherly::getComponentRows(), paid inline with the Voucherly.js component; the order is then saved on the Voucherly gateway.
 final class Voucherly_Gateway_Row extends WC_Payment_Gateway
 {
+    private string $rowId;
+
     private array $allowed;
 
     private array $icons;
 
     public function __construct(object $row)
     {
+        $this->rowId = (string) $row->id;
         $this->id = 'voucherly_'.$row->id;
         $this->title = (string) $row->name;
         $this->allowed = (array) $row->allowed;
@@ -30,16 +33,7 @@ final class Voucherly_Gateway_Row extends WC_Payment_Gateway
             return false;
         }
 
-        if ([Voucherly::WALLET_GATEWAY_ID] === $this->allowed) {
-            // A customer without credit still sees the row, to top it up from the checkout.
-            return null !== voucherly_gateway()->getCustomerWalletAmount();
-        }
-
-        if ([Voucherly::PREPAID_GATEWAY_ID] === $this->allowed) {
-            return voucherly_gateway()->hasPrepaidBalance();
-        }
-
-        return [Voucherly::MEAL_VOUCHER_TYPE] !== $this->allowed || voucherly_gateway()->hasRemainingVoucherAmount();
+        return voucherly_gateway()->isRowOffered($this->allowed, $this->rowId);
     }
 
     // The classic checkout prints the title as it is, so the credit and prepaid rows carry their balance under it.

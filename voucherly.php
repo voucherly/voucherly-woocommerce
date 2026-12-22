@@ -1,29 +1,23 @@
 <?php
 
 use VoucherlyApi\Enum\LineType;
-use VoucherlyApi\Enum\PaymentGatewayInclude;
 use VoucherlyApi\Enum\PaymentMode;
 use VoucherlyApi\Enum\PaymentStatus;
 use VoucherlyApi\Exception\ApiException;
-use VoucherlyApi\Model\CustomerPrepaidBalance;
 use VoucherlyApi\Model\Payment;
 use VoucherlyApi\Model\PaymentAddress;
 use VoucherlyApi\Model\PaymentBillingDetails;
+use VoucherlyApi\Model\PaymentCheckout;
 use VoucherlyApi\Model\PaymentContactDetails;
-use VoucherlyApi\Model\PaymentGatewayList;
-use VoucherlyApi\Model\PaymentGatewayMethod;
 use VoucherlyApi\Model\PaymentMethod;
 use VoucherlyApi\Request\CreatePaymentRequest;
 use VoucherlyApi\Request\CreatePaymentRequestCompany;
 use VoucherlyApi\Request\CreatePaymentRequestCustomer;
 use VoucherlyApi\Request\CreatePaymentRequestStore;
 use VoucherlyApi\Request\ListCustomerPaymentMethodParams;
-use VoucherlyApi\Request\ListPaymentGatewayParams;
 use VoucherlyApi\Request\PaymentDiscountRequest;
 use VoucherlyApi\Request\PaymentLineRequest;
 use VoucherlyApi\Request\PaymentLineRequestProduct;
-use VoucherlyApi\Request\RetrieveCustomerParams;
-use VoucherlyApi\Request\RetrieveCustomerPrepaidBalanceParams;
 use VoucherlyApi\Request\UpdatePaymentRequest;
 use VoucherlyApi\Request\UpdatePaymentRequestCustomer;
 use VoucherlyApi\VoucherlyClient;
@@ -60,6 +54,14 @@ class voucherly extends WC_Payment_Gateway
 
     private const SESSION_PAYMENT_KEY = 'voucherly_payment';
 
+    private const SESSION_CHECKOUT_KEY = 'voucherly_checkout';
+
+    // The checkout is drawn again at every change of address, while the credit can change with a top-up: one minute spares the calls and keeps the balance fresh.
+    private const CHECKOUT_TTL = 60;
+
+    // The checkout of the cart is read while WooCommerce draws the payment methods, so a slow answer must not hold the page: without it every row is shown.
+    private const CHECKOUT_TIMEOUTS = ['connectTimeout' => 3, 'timeout' => 5];
+
     // WooCommerce's address fields, with the property of PaymentContactDetails or PaymentAddress and the length Voucherly accepts.
     private const CONTACT_FIELDS = ['first_name' => ['firstName', 100], 'last_name' => ['lastName', 100], 'company' => ['company', 200], 'email' => ['email', 256], 'phone' => ['phoneNumber', 50]];
 
@@ -75,13 +77,7 @@ class voucherly extends WC_Payment_Gateway
 
     private ?array $paidSessionPayment = null;
 
-    private ?int $customerWalletAmount = null;
-
-    private bool $customerWalletRead = false;
-
-    private int $customerWalletVoucherAmount = 0;
-
-    private ?array $customerPrepaidBalance = null;
+    private ?array $cartCheckout = null;
 
     private ?VoucherlyClient $voucherlyClient = null;
 
@@ -657,52 +653,21 @@ class voucherly extends WC_Payment_Gateway
             return [];
         }
 
-        $rows = [];
-        // The customer's credit and company prepaid quota are rows too, as on the hosted page: each shows only to a customer who has some.
-        foreach (self::getCheckoutGateways(self::getGatewaysJson(), [self::WALLET_GATEWAY_ID, self::PREPAID_GATEWAY_ID]) as $gateway) {
-            $methods = $gateway->methods ?? [];
-            if ([] === $methods) {
-                // A Voucherly that gives no checkout labels for the gateway leaves its name and image.
-                $checkoutImages = $gateway->checkoutImages ?? ('' === ($gateway->src ?? '') ? [] : [$gateway->src]);
-                $methods = [(object) ['code' => null, 'type' => $gateway->type ?? '', 'checkoutName' => $gateway->checkoutName ?? $gateway->name, 'checkoutImages' => $checkoutImages, 'isExpress' => false]];
-            }
+        return array_values(self::buildComponentRows(self::getGatewaysJson()));
+    }
 
-            $ownMethods = array_values(array_filter($methods, static function ($method) {
-                return self::MEAL_VOUCHER_TYPE !== ($method->type ?? '');
-            }));
-
-            // The modality's type decides, not the gateway's: Satispay is Other, its meal vouchers are MealVoucher.
-            foreach ($methods as $method) {
-                if (self::MEAL_VOUCHER_TYPE !== ($method->type ?? '')) {
-                    continue;
-                }
-                if (!isset($rows[self::MEAL_VOUCHER_TYPE])) {
-                    $rows[self::MEAL_VOUCHER_TYPE] = (object) [
-                        'id' => self::MEAL_VOUCHER_TYPE,
-                        'name' => __('Pay with meal vouchers', 'voucherly'),
-                        'allowed' => [self::MEAL_VOUCHER_TYPE],
-                        'icons' => [],
-                        'express' => false,
-                    ];
-                }
-                array_push($rows[self::MEAL_VOUCHER_TYPE]->icons, ...(array) ($method->checkoutImages ?? []));
-            }
-
-            // Name and images come from Voucherly, by the rule its component uses for its own rows: no image means none, never the gateway's.
-            foreach ($ownMethods as $method) {
-                $id = null === $method->code ? $gateway->id : $gateway->id.'_'.$method->code;
-                $rows[$id] = (object) [
-                    'id' => $id,
-                    'name' => (string) ($method->checkoutName ?? $gateway->name),
-                    'allowed' => [null === $method->code ? $gateway->id : $gateway->id.':'.$method->code],
-                    'icons' => (array) ($method->checkoutImages ?? []),
-                    // Paid with its own button, which opens a sheet or a popup only from the customer's click, so the button takes the place of Place order.
-                    'express' => (bool) ($method->isExpress ?? false),
-                ];
-            }
+    /**
+     * Whether Voucherly offers the row for the cart, from the checkout of the cart: a method below its minimum, meal vouchers once the food part is paid, the credit or prepaid quota of a customer who has none are left out.
+     * Without that answer every row stays and the component is the last filter, except credit and prepaid quota, which only the answer tells from a customer who has none.
+     */
+    public function isRowOffered(array $allowed, string $rowId): bool
+    {
+        $checkout = $this->getCartCheckout();
+        if (null === $checkout) {
+            return [self::WALLET_GATEWAY_ID] !== $allowed && [self::PREPAID_GATEWAY_ID] !== $allowed;
         }
 
-        return array_values($rows);
+        return in_array($rowId, $checkout['rows'], true);
     }
 
     public function registerComponentScript()
@@ -904,62 +869,29 @@ class voucherly extends WC_Payment_Gateway
         }));
     }
 
-    // The Voucherly credit of the logged-in customer, in cents, read once per request; null without a Voucherly customer or when it cannot be read.
-    public function getCustomerWalletAmount(): ?int
-    {
-        if (!$this->customerWalletRead) {
-            $this->customerWalletRead = true;
-            $customerId = is_user_logged_in() ? (string) get_user_meta(get_current_user_id(), $this->getVoucherlyCustomerUserMetaKey(), true) : '';
-
-            if ('' !== $customerId) {
-                try {
-                    $params = new RetrieveCustomerParams();
-                    $params->include = ['Wallet'];
-                    $customer = $this->getVoucherlyClient()->customers->retrieve($customerId, $params);
-                    $this->customerWalletAmount = (int) ($customer->wallet->totalAmount ?? 0);
-                    $this->customerWalletVoucherAmount = (int) ($customer->wallet->totalVoucherAmount ?? 0);
-                } catch (Exception $e) {
-                    // Without the balance the credit row is left out, and the customer can still pay with any other method.
-                    $this->logError('Could not read the credit of customer '.$customerId.': '.$e->getMessage());
-                }
-            }
-        }
-
-        return $this->customerWalletAmount;
-    }
-
-    // The prepaid quota needs the customer's company on the Payment, which only the shop knows, through the voucherly_payment_company filter.
-    public function hasPrepaidBalance(): bool
-    {
-        $balance = $this->getCustomerPrepaidBalance();
-        if (null === $balance || !$balance->paymentGatewayIsActive || null === $balance->policy || !$balance->policy->isActive) {
-            return false;
-        }
-
-        // A policy without an amount has no daily cap.
-        return null === $balance->policy->amount || 0 < (int) $balance->availableAmount;
-    }
-
+    // The daily allowance left; a policy without a daily cap, or a company that hides its prices, has no amount to show.
     public function getPrepaidNote(): ?string
     {
-        $balance = $this->getCustomerPrepaidBalance();
-        if (!$this->hasPrepaidBalance() || null === $balance->policy->amount) {
-            return null;
-        }
-
-        // translators: %s is the amount the customer can spend with this payment method
-        return sprintf(__('%s available', 'voucherly'), $this->formatAmount((int) $balance->availableAmount));
-    }
-
-    public function getWalletNote(): ?string
-    {
-        $amount = $this->getCustomerWalletAmount();
+        $amount = $this->getCartCheckout()['prepaid']['availableAmount'] ?? null;
         if (null === $amount) {
             return null;
         }
 
+        // translators: %s is the amount the customer can spend with this payment method
+        return sprintf(__('%s available', 'voucherly'), $this->formatAmount((int) $amount));
+    }
+
+    public function getWalletNote(): ?string
+    {
+        $wallet = $this->getCartCheckout()['wallet'] ?? null;
+        // A company that hides its prices hides the balance too.
+        if (null === $wallet || null === $wallet['totalAmount']) {
+            return null;
+        }
+
+        $amount = (int) $wallet['totalAmount'];
         // Credit topped up with meal vouchers pays only food products: the note carries the same tag as the balance in Voucherly's own component.
-        $voucherAmount = min($this->customerWalletVoucherAmount, $amount);
+        $voucherAmount = min((int) $wallet['totalVoucherAmount'], $amount);
         if (0 < $voucherAmount && $voucherAmount === $amount) {
             // translators: %s is the customer's Voucherly credit, all of it topped up with meal vouchers
             return sprintf(__('%s available in meal vouchers, food only', 'voucherly'), $this->formatAmount($amount));
@@ -1031,21 +963,13 @@ class voucherly extends WC_Payment_Gateway
         return $gateways;
     }
 
-    // Read by the meal-voucher row: once a partial payment has used up the food amount, meal vouchers cannot pay the rest.
-    public function hasRemainingVoucherAmount(): bool
-    {
-        $payment = $this->getPaidSessionPayment();
-
-        return null === $payment || 0 < min($payment->finalAmount - $payment->paidAmount, $payment->foodAmount - $payment->paidVoucherAmount);
-    }
-
     // Once part of the checkout session's Payment is paid, only Voucherly can take the rest: another gateway would charge the whole order again.
     public function hasPartialPayment(): bool
     {
         return null !== $this->getPaidSessionPayment();
     }
 
-    // The invoice availability depends on the merchant and the environment only, so the list without a store tells it.
+    // The invoice availability depends on the merchant and the environment only, so the checkout of an empty body tells it.
     public static function refreshInvoiceAvailability()
     {
         $settings = (array) get_option('woocommerce_voucherly_settings', []);
@@ -1056,12 +980,169 @@ class voucherly extends WC_Payment_Gateway
         }
 
         try {
-            Voucherly_Invoice_Fields::rememberAvailability(self::createVoucherlyClient($apiKey)->paymentGateways->list());
+            Voucherly_Invoice_Fields::rememberAvailability(self::createVoucherlyClient($apiKey)->payments->checkout(new CreatePaymentRequest())->invoice);
         } catch (Exception $e) {
             if (function_exists('wc_get_logger')) {
                 wc_get_logger()->error('Could not read the invoice availability: '.$e->getMessage(), ['source' => 'voucherly']);
             }
         }
+    }
+
+    /**
+     * The rows of a list of gateways, keyed by row id: the configuration's catalog gives the rows the checkout registers, the checkout of the cart the ones available now.
+     * The customer's credit and company prepaid quota are rows too, as on the hosted page.
+     */
+    private static function buildComponentRows(?string $gatewaysJson): array
+    {
+        $rows = [];
+        foreach (self::getCheckoutGateways($gatewaysJson, [self::WALLET_GATEWAY_ID, self::PREPAID_GATEWAY_ID]) as $gateway) {
+            $methods = $gateway->methods ?? [];
+            if ([] === $methods) {
+                // A Voucherly that gives no checkout labels for the gateway leaves its name and image.
+                $checkoutImages = $gateway->checkoutImages ?? ('' === ($gateway->src ?? '') ? [] : [$gateway->src]);
+                $methods = [(object) ['code' => null, 'type' => $gateway->type ?? '', 'checkoutName' => $gateway->checkoutName ?? $gateway->name, 'checkoutImages' => $checkoutImages, 'isExpress' => false]];
+            }
+
+            $ownMethods = array_values(array_filter($methods, static function ($method) {
+                return self::MEAL_VOUCHER_TYPE !== ($method->type ?? '');
+            }));
+
+            // The modality's type decides, not the gateway's: Satispay is Other, its meal vouchers are MealVoucher.
+            foreach ($methods as $method) {
+                if (self::MEAL_VOUCHER_TYPE !== ($method->type ?? '')) {
+                    continue;
+                }
+                if (!isset($rows[self::MEAL_VOUCHER_TYPE])) {
+                    $rows[self::MEAL_VOUCHER_TYPE] = (object) [
+                        'id' => self::MEAL_VOUCHER_TYPE,
+                        'name' => __('Pay with meal vouchers', 'voucherly'),
+                        'allowed' => [self::MEAL_VOUCHER_TYPE],
+                        'icons' => [],
+                        'express' => false,
+                    ];
+                }
+                array_push($rows[self::MEAL_VOUCHER_TYPE]->icons, ...(array) ($method->checkoutImages ?? []));
+            }
+
+            // Name and images come from Voucherly, by the rule its component uses for its own rows: no image means none, never the gateway's.
+            foreach ($ownMethods as $method) {
+                $id = null === $method->code ? $gateway->id : $gateway->id.'_'.$method->code;
+                $rows[$id] = (object) [
+                    'id' => $id,
+                    'name' => (string) ($method->checkoutName ?? $gateway->name),
+                    'allowed' => [null === $method->code ? $gateway->id : $gateway->id.':'.$method->code],
+                    'icons' => (array) ($method->checkoutImages ?? []),
+                    // Paid with its own button, which opens a sheet or a popup only from the customer's click, so the button takes the place of Place order.
+                    'express' => (bool) ($method->isExpress ?? false),
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * What Voucherly offers to pay the cart, read once per request and kept in the session for a minute per cart: the row ids, and the customer's credit and prepaid quota for their notes.
+     * Until part of the session Payment is paid the cart decides, since that Payment may still carry an older cart; afterwards the Payment's lines are locked, so its own checkout is exact.
+     *
+     * @return null|array{rows: string[], wallet: ?array, prepaid: ?array} null without a cart or when Voucherly does not answer
+     */
+    private function getCartCheckout(): ?array
+    {
+        if (null !== $this->cartCheckout) {
+            return $this->cartCheckout['checkout'];
+        }
+
+        $this->cartCheckout = ['checkout' => null];
+        if (!function_exists('WC') || null === WC()->session || null === WC()->cart || WC()->cart->is_empty()) {
+            return null;
+        }
+
+        $payment = $this->getPaidSessionPayment();
+        $environment = 'yes' === $this->get_option('sandbox') ? 'sand' : 'live';
+        $request = null;
+        if (null === $payment) {
+            $request = $this->getCartCheckoutRequest();
+            $key = md5((string) wp_json_encode([$environment, $request]));
+        } else {
+            $key = md5($environment.'|'.$payment->id.'|'.$payment->paidAmount);
+        }
+
+        $cached = WC()->session->get(self::SESSION_CHECKOUT_KEY);
+        if (is_array($cached) && ($cached['key'] ?? '') === $key && (int) ($cached['read'] ?? 0) > time() - self::CHECKOUT_TTL) {
+            return $this->cartCheckout['checkout'] = $cached['checkout'];
+        }
+
+        try {
+            $client = self::createVoucherlyClient($this->getApiKey(), self::CHECKOUT_TIMEOUTS);
+            $checkout = null === $payment ? $client->payments->checkout($request) : $client->payments->retrieveCheckout($payment->id);
+        } catch (Exception $e) {
+            $this->logError('Could not read the checkout of the cart: '.$e->getMessage());
+
+            return null;
+        }
+
+        Voucherly_Invoice_Fields::rememberAvailability($checkout->invoice);
+        $data = self::formatCartCheckout($checkout);
+        WC()->session->set(self::SESSION_CHECKOUT_KEY, ['key' => $key, 'read' => time(), 'checkout' => $data]);
+
+        return $this->cartCheckout['checkout'] = $data;
+    }
+
+    // The body of the session Payment without what Voucherly ignores here, and with the configuration of the rows and the day the prepaid quota is counted on, in the shop's timezone.
+    private function getCartCheckoutRequest(): CreatePaymentRequest
+    {
+        $request = new CreatePaymentRequest();
+
+        $store = $this->getPaymentStore(null);
+        if ($store instanceof CreatePaymentRequestStore) {
+            $request->store = $store;
+        } elseif (null !== $store) {
+            $request->storeId = $store;
+        }
+
+        $company = $this->getPaymentCompany(null);
+        if ($company instanceof CreatePaymentRequestCompany) {
+            $request->company = $company;
+        } elseif (null !== $company) {
+            $request->companyId = $company;
+        }
+
+        $customerId = is_user_logged_in() ? (string) get_user_meta(get_current_user_id(), $this->getVoucherlyCustomerUserMetaKey(), true) : '';
+        if ('' !== $customerId) {
+            $request->customerId = $customerId;
+        }
+
+        $configurationId = self::getCheckoutGatewaySelection()['configurationId'];
+        if (null !== $configurationId) {
+            $request->paymentGatewayConfigurationId = $configurationId;
+        }
+
+        $request->referenceDate = new DateTimeImmutable('now', wp_timezone());
+        $request->lines = $this->getPaymentLines(null);
+        $request->discounts = $this->getPaymentDiscounts();
+
+        return $request;
+    }
+
+    // Plain arrays, because the session keeps its data serialized.
+    private static function formatCartCheckout(PaymentCheckout $checkout): array
+    {
+        $data = [
+            'rows' => array_keys(self::buildComponentRows((string) wp_json_encode(self::formatPaymentGateways($checkout->paymentGateways ?? [])))),
+            'wallet' => null,
+            'prepaid' => null,
+        ];
+
+        foreach ($checkout->paymentGateways ?? [] as $gateway) {
+            if (self::WALLET_GATEWAY_ID === $gateway->id && null !== $gateway->wallet) {
+                $data['wallet'] = ['totalAmount' => $gateway->wallet->totalAmount, 'totalVoucherAmount' => $gateway->wallet->totalVoucherAmount];
+            } elseif (self::PREPAID_GATEWAY_ID === $gateway->id && null !== $gateway->prepaid) {
+                $data['prepaid'] = ['availableAmount' => $gateway->prepaid->availableAmount];
+            }
+        }
+
+        return $data;
     }
 
     /**
@@ -1094,10 +1175,10 @@ class voucherly extends WC_Payment_Gateway
         $selection = get_transient($transient);
         if (!is_array($selection) || !array_key_exists('gateways', $selection)) {
             try {
-                $list = self::fetchPaymentGatewayList(self::createVoucherlyClient($apiKey), $storeQuery);
+                $catalog = self::fetchCatalog(self::createVoucherlyClient($apiKey), $store);
                 $selection = [
-                    'configurationId' => self::getPaymentGatewayConfigurationId($list),
-                    'gateways' => (string) wp_json_encode(self::formatPaymentGateways($list->items ?? [])),
+                    'configurationId' => self::getPaymentGatewayConfigurationId($catalog),
+                    'gateways' => (string) wp_json_encode(self::formatPaymentGateways($catalog->paymentGateways ?? [])),
                 ];
                 set_transient($transient, $selection, 15 * MINUTE_IN_SECONDS);
             } catch (Exception $e) {
@@ -1111,26 +1192,6 @@ class voucherly extends WC_Payment_Gateway
         }
 
         return self::$storeGatewaySelections[$storeKey] = $selection;
-    }
-
-    private function getCustomerPrepaidBalance(): ?CustomerPrepaidBalance
-    {
-        if (null === $this->customerPrepaidBalance) {
-            $this->customerPrepaidBalance = ['balance' => null];
-            $customerId = is_user_logged_in() ? (string) get_user_meta(get_current_user_id(), $this->getVoucherlyCustomerUserMetaKey(), true) : '';
-
-            if ('' !== $customerId && null !== $this->getPaymentCompany(null)) {
-                try {
-                    $params = new RetrieveCustomerPrepaidBalanceParams(new DateTimeImmutable('now', wp_timezone()));
-                    $this->customerPrepaidBalance['balance'] = $this->getVoucherlyClient()->customers->retrievePrepaidBalance($customerId, $params);
-                } catch (Exception $e) {
-                    // Without the balance the prepaid row is left out, and the customer can still pay with any other method.
-                    $this->logError('Could not read the prepaid balance of customer '.$customerId.': '.$e->getMessage());
-                }
-            }
-        }
-
-        return $this->customerPrepaidBalance['balance'];
     }
 
     // The checkout session's Payment when part of it is paid, read once per request: WooCommerce asks every gateway whether it is available more than once.
@@ -1605,7 +1666,7 @@ class voucherly extends WC_Payment_Gateway
         return self::getPaymentStore(null);
     }
 
-    // The parameters of GET /v1/payment_gateways that find the store the Payment is created with, or null when there is no store or the API cannot look it up.
+    // The references that find the store the Payment is created with, or null when there is no store or the API cannot look it up.
     private static function getStoreQuery($store): ?array
     {
         if (is_string($store)) {
@@ -1717,7 +1778,7 @@ class voucherly extends WC_Payment_Gateway
         return $this->voucherlyClient;
     }
 
-    private static function createVoucherlyClient(string $apiKey): VoucherlyClient
+    private static function createVoucherlyClient(string $apiKey, array $timeouts = []): VoucherlyClient
     {
         $options = [
             'apiKey' => $apiKey,
@@ -1731,7 +1792,14 @@ class voucherly extends WC_Payment_Gateway
         ];
 
         // Lets a development environment point the plugin at a local Voucherly API, with baseUrl and transport.
-        return new VoucherlyClient(array_merge($options, (array) apply_filters('voucherly_client_options', [])));
+        $options = array_merge($options, (array) apply_filters('voucherly_client_options', []));
+
+        // The timeouts apply to the default transport only: VoucherlyClient refuses them next to a transport of its own.
+        if (!isset($options['transport'])) {
+            $options = array_merge($options, $timeouts);
+        }
+
+        return new VoucherlyClient($options);
     }
 
     private function isApiKeyValid(string $apiKey): bool
@@ -1742,7 +1810,7 @@ class voucherly extends WC_Payment_Gateway
         }
 
         try {
-            $this->createVoucherlyClient($apiKey)->paymentGateways->list();
+            $this->createVoucherlyClient($apiKey)->payments->checkout(new CreatePaymentRequest());
         } catch (ApiException $e) {
             return 401 !== $e->getStatusCode();
         }
@@ -1865,31 +1933,38 @@ class voucherly extends WC_Payment_Gateway
 
     private function getAndUpdatePaymentGateways()
     {
-        $list = self::fetchPaymentGatewayList($this->getVoucherlyClient(), []);
-        $this->update_option('gateways', wp_json_encode(self::formatPaymentGateways($list->items ?? [])));
-        $this->update_option('gatewaysConfigurationId', (string) self::getPaymentGatewayConfigurationId($list));
+        $catalog = self::fetchCatalog($this->getVoucherlyClient(), null);
+        $this->update_option('gateways', wp_json_encode(self::formatPaymentGateways($catalog->paymentGateways ?? [])));
+        $this->update_option('gatewaysConfigurationId', (string) self::getPaymentGatewayConfigurationId($catalog));
         self::$storeGatewaySelections = [];
         // The cached lists of the stores may belong to another key or to a configuration changed since, so they are read again.
         update_option(self::GATEWAYS_GENERATION_OPTION, (string) time());
     }
 
-    private static function fetchPaymentGatewayList(VoucherlyClient $client, array $storeQuery): PaymentGatewayList
+    /**
+     * The checkout without lines: every method of the configuration the store resolves to, with no limit by amount, and the credit and prepaid quota without their figures.
+     * The checkout registers its rows from it, so a row left out for one cart can come back for another without reloading the page.
+     *
+     * @param null|CreatePaymentRequestStore|string $store
+     */
+    private static function fetchCatalog(VoucherlyClient $client, $store): PaymentCheckout
     {
-        $params = new ListPaymentGatewayParams();
-        $params->include = [PaymentGatewayInclude::METHODS];
-        foreach ($storeQuery as $name => $value) {
-            $params->{$name} = $value;
+        $request = new CreatePaymentRequest();
+        if ($store instanceof CreatePaymentRequestStore) {
+            $request->store = $store;
+        } elseif (null !== $store) {
+            $request->storeId = $store;
         }
 
-        $list = $client->paymentGateways->list($params);
-        Voucherly_Invoice_Fields::rememberAvailability($list);
+        $catalog = $client->payments->checkout($request);
+        Voucherly_Invoice_Fields::rememberAvailability($catalog->invoice);
 
-        return $list;
+        return $catalog;
     }
 
-    private static function getPaymentGatewayConfigurationId(PaymentGatewayList $list): ?string
+    private static function getPaymentGatewayConfigurationId(PaymentCheckout $checkout): ?string
     {
-        $configurationId = $list->paymentGatewayConfigurationId ?? '';
+        $configurationId = $checkout->paymentGatewayConfigurationId ?? '';
 
         return '' === $configurationId ? null : $configurationId;
     }
@@ -1899,7 +1974,8 @@ class voucherly extends WC_Payment_Gateway
         $gateways = [];
 
         foreach ($paymentGateways as $gateway) {
-            if ($gateway->isActive && !$gateway->merchantConfiguration->isFallback) {
+            // The fallback account is offered only by the component, after a system error.
+            if (($gateway->isActive ?? true) && !($gateway->merchantConfiguration->isFallback ?? false)) {
                 $formattedGateway['id'] = $gateway->id;
                 $formattedGateway['name'] = $gateway->name;
                 $formattedGateway['type'] = $gateway->type;
@@ -1908,7 +1984,7 @@ class voucherly extends WC_Payment_Gateway
                 $formattedGateway['checkoutName'] = $gateway->checkoutName ?? null;
                 $formattedGateway['checkoutImages'] = isset($gateway->checkoutImages) ? array_values(array_filter($gateway->checkoutImages, 'is_string')) : null;
                 // The modalities the merchant switched on.
-                $formattedGateway['methods'] = array_map(static function (PaymentGatewayMethod $method) {
+                $formattedGateway['methods'] = array_map(static function ($method) {
                     return [
                         'code' => $method->code ?? '',
                         'name' => $method->name ?? '',

@@ -57,7 +57,7 @@ function voucherly_init()
         return $methods;
     }
 
-    // The rows keep Voucherly's order, the one of its hosted page, which comes from GET /v1/payment_gateways: the merchant cannot see them in Settings > Payments, so an order saved there would be stale.
+    // The rows keep Voucherly's order, the one of its hosted page, which comes from the checkout of Voucherly's API: the merchant cannot see them in Settings > Payments, so an order saved there would be stale.
     // They take the place of Voucherly in the saved order, which still decides where Voucherly sits among the other gateways.
     add_filter('option_woocommerce_gateway_order', 'voucherly_gateway_order');
     function voucherly_gateway_order($ordering)
@@ -128,6 +128,34 @@ function voucherly_init()
                 }
             );
         }
+
+        // The credit and prepaid notes change after a partial payment, and Blocks reads the cart again then, not the page's settings.
+        if (function_exists('woocommerce_store_api_register_endpoint_data')) {
+            woocommerce_store_api_register_endpoint_data([
+                'endpoint' => 'cart',
+                'namespace' => 'voucherly',
+                'data_callback' => 'voucherly_store_api_cart_data',
+                'schema_callback' => 'voucherly_store_api_cart_schema',
+                'schema_type' => ARRAY_A,
+            ]);
+        }
+    }
+
+    function voucherly_store_api_cart_data(): array
+    {
+        if ([] === Voucherly::getComponentRows()) {
+            return ['walletNote' => null, 'prepaidNote' => null];
+        }
+
+        return ['walletNote' => voucherly_gateway()->getWalletNote(), 'prepaidNote' => voucherly_gateway()->getPrepaidNote()];
+    }
+
+    function voucherly_store_api_cart_schema(): array
+    {
+        return [
+            'walletNote' => ['description' => 'The balance of the Voucherly credit shown under its payment method.', 'type' => ['string', 'null'], 'context' => ['view', 'edit'], 'readonly' => true],
+            'prepaidNote' => ['description' => 'The prepaid quota left shown under its payment method.', 'type' => ['string', 'null'], 'context' => ['view', 'edit'], 'readonly' => true],
+        ];
     }
 
     add_filter('plugin_action_links_'.plugin_basename(__FILE__), 'voucherly_action_links');

@@ -1,3 +1,3 @@
 <?php
 
-return ['dependencies' => ['react', 'wc-blocks-registry', 'wc-settings', 'wp-data', 'wp-element', 'wp-html-entities', 'wp-i18n'], 'version' => '620f7735ca8f55d99c8f'];
+return ['dependencies' => ['react', 'wc-blocks-registry', 'wc-settings', 'wp-data', 'wp-element', 'wp-html-entities', 'wp-i18n'], 'version' => 'f0f2bec83128bd8b7c1c'];
