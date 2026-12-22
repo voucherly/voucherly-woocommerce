@@ -12,8 +12,10 @@ use VoucherlyApi\Model\PaymentAddress;
 use VoucherlyApi\Model\PaymentBillingDetails;
 use VoucherlyApi\Model\PaymentCheckout;
 use VoucherlyApi\Model\PaymentContactDetails;
+use VoucherlyApi\Model\PaymentLine;
 use VoucherlyApi\Model\PaymentMethod;
 use VoucherlyApi\Request\ConfirmPaymentRequest;
+use VoucherlyApi\Request\ConfirmPaymentRequestDiscount;
 use VoucherlyApi\Request\ConfirmPaymentRequestLine;
 use VoucherlyApi\Request\ConfirmPaymentRequestLineProduct;
 use VoucherlyApi\Request\CreatePaymentRequest;
@@ -22,6 +24,7 @@ use VoucherlyApi\Request\CreatePaymentRequestCustomer;
 use VoucherlyApi\Request\CreatePaymentRequestStore;
 use VoucherlyApi\Request\ListCustomerPaymentMethodParams;
 use VoucherlyApi\Request\PaymentCheckoutRequest;
+use VoucherlyApi\Request\PaymentDiscountPromotion;
 use VoucherlyApi\Request\PaymentDiscountRequest;
 use VoucherlyApi\Request\PaymentLineRequest;
 use VoucherlyApi\Request\PaymentLineRequestProduct;
@@ -1132,8 +1135,7 @@ class voucherly extends WC_Payment_Gateway
         }
 
         $request->referenceDate = new DateTimeImmutable('now', wp_timezone());
-        $request->lines = $this->getPaymentLines(null);
-        $request->discounts = $this->getPaymentDiscounts();
+        [$request->lines, $request->discounts] = $this->getPaymentLinesAndDiscounts(null);
 
         return $request;
     }
@@ -1725,8 +1727,7 @@ class voucherly extends WC_Payment_Gateway
     private function getCartPaymentUpdate(): UpdatePaymentRequest
     {
         $update = new UpdatePaymentRequest();
-        $update->lines = $this->getPaymentLines(null);
-        $update->discounts = $this->getPaymentDiscounts();
+        [$update->lines, $update->discounts] = $this->getPaymentLinesAndDiscounts(null);
 
         return $update;
     }
@@ -1859,7 +1860,7 @@ class voucherly extends WC_Payment_Gateway
 
         try {
             $params = new RetrievePaymentParams();
-            $params->include = [PaymentInclude::LINES];
+            $params->include = [PaymentInclude::LINES, PaymentInclude::DISCOUNTS];
             $payment = $this->getVoucherlyClient()->payments->retrieve($paymentId, $params);
             if (PaymentStatus::CONFIRMED === $payment->status) {
                 return;
@@ -1921,6 +1922,15 @@ class voucherly extends WC_Payment_Gateway
             $rateId = $item->get_instance_id() ? $item->get_method_id().':'.$item->get_instance_id() : $item->get_method_id();
             $itemsByProduct['shipping_'.$rateId][] = $item;
         }
+        $feeLineIds = [];
+        foreach ($order->get_items('fee') as $item) {
+            // A negative fee is sent as a discount, which the confirmation keeps.
+            if (0 < (float) $item->get_total() + (float) $item->get_total_tax()) {
+                $feeLineId = self::getFeeLineId($item->get_name());
+                $itemsByLineId[$feeLineId] = $item;
+                $feeLineIds[] = $feeLineId;
+            }
+        }
 
         $quantityOf = static function ($item): int {
             return $item instanceof WC_Order_Item_Product ? (int) $item->get_quantity() : 1;
@@ -1928,6 +1938,7 @@ class voucherly extends WC_Payment_Gateway
 
         $lines = [];
         $changed = false;
+        $goodsAmount = 0;
         foreach ($payment->lines ?? [] as $paymentLine) {
             if (LineType::PREAUTHORIZATION_MARGIN === $paymentLine->lineType) {
                 continue;
@@ -1942,6 +1953,9 @@ class voucherly extends WC_Payment_Gateway
                 $quantity = [] !== ($itemsByProduct[$key] ?? []) ? $quantityOf(array_shift($itemsByProduct[$key])) : 0;
             }
             $changed = $changed || $quantity !== $paymentLine->quantity;
+            if (0 !== strpos($key, 'shipping_')) {
+                $goodsAmount += self::getDeliveredLineAmount($paymentLine, $quantity);
+            }
 
             $line = new ConfirmPaymentRequestLine();
             $line->quantity = $quantity;
@@ -1961,6 +1975,11 @@ class voucherly extends WC_Payment_Gateway
             $lines[] = $line;
         }
 
+        // A Payment created before its fee lines had an externalId keeps them whole, as before, and a fee added afterwards cannot be charged.
+        foreach ($feeLineIds as $feeLineId) {
+            unset($itemsByLineId[$feeLineId]);
+        }
+
         $added = [];
         foreach (array_merge(array_values($itemsByLineId), ...array_values($itemsByProduct)) as $item) {
             if (0 < $quantityOf($item)) {
@@ -1969,7 +1988,12 @@ class voucherly extends WC_Payment_Gateway
         }
         if ([] !== $added) {
             // translators: %s is replaced with the names of the products or shipping methods
-            throw new Exception(sprintf(__('the order has products the Voucherly payment does not have (%s)', 'voucherly'), implode(', ', $added)));
+            throw new Exception(esc_html(sprintf(__('the order has products the Voucherly payment does not have (%s)', 'voucherly'), implode(', ', $added))));
+        }
+
+        $discounts = $this->getDeliveredDiscounts($order, $payment, $goodsAmount);
+        foreach ($discounts as $discount) {
+            $changed = $changed || $discount->amount !== self::getPaymentDiscountAmount($payment, (string) $discount->promotion->externalId);
         }
 
         if (!$changed) {
@@ -1978,9 +2002,104 @@ class voucherly extends WC_Payment_Gateway
 
         $request = new ConfirmPaymentRequest();
         $request->lines = $lines;
+        if ([] !== $discounts) {
+            $request->discounts = $discounts;
+        }
         $request->refundMode = RefundMode::GATEWAY_OR_CREDIT;
 
         return $request;
+    }
+
+    // As Voucherly prices a line confirmed at a lower quantity: a discount on the whole line follows the quantity, rounded half away from zero.
+    private static function getDeliveredLineAmount(PaymentLine $line, int $quantity): int
+    {
+        $ordered = (int) $line->quantity;
+        if ($quantity === $ordered) {
+            return (int) $line->finalAmount;
+        }
+
+        $lineDiscount = 0 < $ordered ? (int) round((int) $line->discountAmount * $quantity / $ordered) : 0;
+
+        return ((int) $line->unitAmount - (int) $line->unitDiscountAmount) * $quantity - $lineDiscount;
+    }
+
+    private static function getPaymentDiscountAmount(Payment $payment, string $externalId): ?int
+    {
+        foreach ($payment->discounts ?? [] as $discount) {
+            if (null !== $discount->externalId1 && 0 === strcasecmp($discount->externalId1, $externalId)) {
+                return (int) $discount->amount;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Every coupon and negative fee the Payment was created with comes back with what WooCommerce takes off the order as it is now, 0 when it is no longer on the order, because Voucherly cannot price a coupon of the shop again; one added to the order since comes back with its name.
+     * As at creation, what they take off is the goods of the Payment less the order's total, shared in proportion to their amounts on the order, so the confirmation charges what the order says; the shipping stays out, because the Payment keeps its shipping line whole.
+     *
+     * @return ConfirmPaymentRequestDiscount[]
+     */
+    private function getDeliveredDiscounts(WC_Order $order, Payment $payment, int $goodsAmount): array
+    {
+        $amounts = [];
+        foreach ($payment->discounts ?? [] as $discount) {
+            // A Payment created before the discounts had an externalId1 keeps them whole, and they must not come back as new discounts.
+            if (null === $discount->externalId1) {
+                return [];
+            }
+            $amounts[$discount->externalId1] = 0.0;
+        }
+
+        $promotions = [];
+        foreach ($order->get_items('coupon') as $item) {
+            $promotion = self::getCouponPromotion($item->get_code());
+            $amounts[$promotion->externalId] = (float) $item->get_discount() + (float) $item->get_discount_tax();
+            $promotions[$promotion->externalId] = $promotion;
+        }
+        foreach ($order->get_items('fee') as $item) {
+            $feeAmount = (float) $item->get_total() + (float) $item->get_total_tax();
+            if ($feeAmount < 0) {
+                $promotion = self::getFeePromotion($item->get_name());
+                $amounts[$promotion->externalId] = -$feeAmount;
+                $promotions[$promotion->externalId] = $promotion;
+            }
+        }
+
+        if ([] === $amounts) {
+            return [];
+        }
+
+        $orderAmount = (int) round(((float) $order->get_total() - (float) $order->get_shipping_total() - (float) $order->get_shipping_tax()) * 100);
+        $amountsTotal = array_sum($amounts);
+        // A cent WooCommerce rounds otherwise than Voucherly may be left, and a negative difference cannot be a discount.
+        $discountsAmount = 0.0 < $amountsTotal ? max($goodsAmount - $orderAmount, 0) : 0;
+        $shares = self::splitInCents(array_map(static function (float $amount) use ($discountsAmount, $amountsTotal): float {
+            return 0.0 < $amountsTotal ? $amount / $amountsTotal * $discountsAmount : 0.0;
+        }, $amounts), $discountsAmount);
+
+        $discounts = [];
+        foreach ($shares as $id => $share) {
+            $isNew = null === self::getPaymentDiscountAmount($payment, (string) $id);
+            if ($isNew && 0 === $share) {
+                continue;
+            }
+
+            // Voucherly ignores name and code of a discount the Payment already has.
+            if ($isNew) {
+                $promotion = $promotions[$id];
+            } else {
+                $promotion = new PaymentDiscountPromotion();
+                $promotion->externalId = (string) $id;
+            }
+
+            $discount = new ConfirmPaymentRequestDiscount();
+            $discount->amount = $share;
+            $discount->promotion = $promotion;
+            $discounts[] = $discount;
+        }
+
+        return $discounts;
     }
 
     // Refund, not void: void takes only a Requested Payment, while refund releases the uncaptured authorizations of a Paid one and gives back what is already captured, such as meal vouchers.
@@ -2282,8 +2401,7 @@ class voucherly extends WC_Payment_Gateway
             'orderId' => (string) $order->get_id(),
         ];
 
-        $request->lines = $this->getPaymentLines($order);
-        $request->discounts = $this->getPaymentDiscounts();
+        [$request->lines, $request->discounts] = $this->getPaymentLinesAndDiscounts($order);
 
         return $request;
     }
@@ -2301,8 +2419,7 @@ class voucherly extends WC_Payment_Gateway
 
         $request->country = $wcCustomer->get_billing_country() ?: WC()->countries->get_base_country();
         $request->language = explode('_', get_locale())[0];
-        $request->lines = $this->getPaymentLines(null);
-        $request->discounts = $this->getPaymentDiscounts();
+        [$request->lines, $request->discounts] = $this->getPaymentLinesAndDiscounts(null);
 
         return $request;
     }
@@ -2317,11 +2434,27 @@ class voucherly extends WC_Payment_Gateway
         $request->callbackUrl = add_query_arg(['action' => 'callback'], $apiUrl);
     }
 
-    private function getPaymentLines(?WC_Order $order)
+    /**
+     * @return array{0: PaymentLineRequest[], 1: PaymentDiscountRequest[]}
+     */
+    private function getPaymentLinesAndDiscounts(?WC_Order $order): array
     {
         $lines = [];
+        $productLines = [];
 
-        foreach (WC()->cart->get_cart() as $key => $item) {
+        $items = WC()->cart->get_cart();
+
+        // WooCommerce rounds the tax of each line or only the subtotal (woocommerce_tax_round_at_subtotal), so each line carries its own subtotal, and with rounding at subtotal the cents go where the largest fractions are.
+        $lineAmounts = self::splitInCents(
+            array_map(static function (array $item): float {
+                return ((float) $item['line_subtotal'] + (float) $item['line_subtotal_tax']) * 100;
+            }, $items),
+            (int) round(array_sum(array_map(static function (array $item): float {
+                return (float) $item['line_subtotal'] + (float) $item['line_subtotal_tax'];
+            }, $items)) * 100)
+        );
+
+        foreach ($items as $key => $item) {
             $product = $item['data'];
 
             $lineProduct = new PaymentLineRequestProduct();
@@ -2330,19 +2463,18 @@ class voucherly extends WC_Payment_Gateway
             $lineProduct->variant = wc_get_formatted_cart_item_data($item, true);
             $lineProduct->image = (string) wp_get_attachment_image_url(get_post_thumbnail_id($item['product_id']), 'full');
 
-            $taxable = $product->is_taxable();
             $regularPrice = '' !== $product->get_regular_price() ? $product->get_regular_price() : $product->get_price();
 
-            // Both amounts include tax, otherwise a shop with prices entered excluding tax sends a negative discount, which Voucherly refuses.
-            $unitPrice = $taxable ? wc_get_price_including_tax($product, ['price' => $regularPrice]) : $regularPrice;
-            $unitDiscountedPrice = $taxable ? wc_get_price_including_tax($product) : $product->get_price();
-            $unitDiscountedAmount = (int) round($unitDiscountedPrice * 100);
+            // The catalogue price includes tax as the line does, otherwise a shop with prices entered excluding tax sends a negative discount, which Voucherly refuses.
+            $unitPrice = $product->is_taxable() ? wc_get_price_including_tax($product, ['price' => $regularPrice]) : $regularPrice;
 
             $line = new PaymentLineRequest();
             $line->externalId = (string) $key;
             $line->quantity = (int) $item['quantity'];
-            $line->unitAmount = max((int) round($unitPrice * 100), $unitDiscountedAmount);
-            $line->unitDiscountAmount = $line->unitAmount - $unitDiscountedAmount;
+            // The discount is on the whole line, so a line total the quantity does not divide is charged to the cent; Voucherly prorates it when a confirmation lowers the quantity.
+            // Voucherly refuses a negative discount, so a price above the catalogue one is charged as it is.
+            $line->unitAmount = max((int) round((float) $unitPrice * 100), (int) ceil($lineAmounts[$key] / max($line->quantity, 1)));
+            $line->discountAmount = $line->unitAmount * $line->quantity - $lineAmounts[$key];
 
             $lineProduct->lineType = $this->isFoodProduct($item['product_id']) ? LineType::FOOD : LineType::NON_FOOD;
 
@@ -2352,7 +2484,9 @@ class voucherly extends WC_Payment_Gateway
 
             // Anything but a PaymentLineRequest returned by the filter is ignored, so a faulty extension cannot break the payment.
             $filteredLine = apply_filters('voucherly_payment_line', $line, $item, $order);
-            $lines[] = $filteredLine instanceof PaymentLineRequest ? $filteredLine : $line;
+            $line = $filteredLine instanceof PaymentLineRequest ? $filteredLine : $line;
+            $lines[] = $line;
+            $productLines[] = $line;
         }
 
         $chosen_shipping_methods = WC()->session->get('chosen_shipping_methods');
@@ -2387,28 +2521,139 @@ class voucherly extends WC_Payment_Gateway
             }
         }
 
-        return $lines;
-    }
+        // A negative fee is a discount, so it goes among the coupons.
+        $discountSources = [];
+        foreach (WC()->cart->get_fees() as $fee) {
+            $feeAmount = (float) $fee->total + (float) $fee->tax;
+            if ($feeAmount < 0) {
+                $discountSources[] = ['promotion' => self::getFeePromotion((string) $fee->name), 'amount' => -$feeAmount];
 
-    private function getPaymentDiscounts()
-    {
-        $discounts = [];
+                continue;
+            }
+            if (0.0 === $feeAmount) {
+                continue;
+            }
 
-        $coupons = WC()->cart->get_applied_coupons();
+            $feeProduct = new PaymentLineRequestProduct();
+            $feeProduct->name = (string) $fee->name;
+            $feeProduct->lineType = LineType::ADDITIONAL_CHARGE;
+            $feeProduct->taxRate = $this->calculateTaxRate((float) $fee->tax, (float) $fee->total);
 
-        foreach ($coupons as $coupon_code) {
-            $coupon = new WC_Coupon($coupon_code);
-            $discountAmount = WC()->cart->get_coupon_discount_amount($coupon_code, false);
+            $feeLine = new PaymentLineRequest();
+            $feeLine->externalId = self::getFeeLineId((string) $fee->name);
+            $feeLine->unitAmount = (int) round($feeAmount * 100);
+            $feeLine->quantity = 1;
+            $feeLine->product = $feeProduct;
 
-            $discount = new PaymentDiscountRequest();
-            $discount->discountName = $coupon->get_code();
-            $discount->discountDescription = $coupon->get_description();
-            $discount->amount = round($discountAmount * 100);
-
-            $discounts[] = $discount;
+            $lines[] = $feeLine;
         }
 
-        return $discounts;
+        // The Payment adds up to the cart total to the cent, so the customer pays what the order says.
+        $total = (int) round((float) WC()->cart->get_total('edit') * 100);
+        $linesAmount = 0;
+        foreach ($lines as $line) {
+            $linesAmount += (int) $line->unitAmount * (int) $line->quantity - (int) ($line->discountAmount ?? 0);
+        }
+
+        foreach (WC()->cart->get_applied_coupons() as $code) {
+            $amount = (float) WC()->cart->get_coupon_discount_amount($code, false);
+            if ($amount > 0) {
+                $discountSources[] = ['promotion' => self::getCouponPromotion($code), 'amount' => $amount];
+            }
+        }
+
+        // The discounts take what WooCommerce takes off, shared in proportion to their amounts, because each one is rounded on its own.
+        $discountsAmount = [] === $discountSources ? 0 : max($linesAmount - $total, 0);
+        $sourcesValue = array_sum(array_column($discountSources, 'amount'));
+        $shares = self::splitInCents(array_map(static function (array $source) use ($discountsAmount, $sourcesValue): float {
+            return $source['amount'] / $sourcesValue * $discountsAmount;
+        }, $discountSources), $discountsAmount);
+
+        $discounts = [];
+        foreach ($discountSources as $index => $source) {
+            if ($shares[$index] > 0) {
+                $discount = new PaymentDiscountRequest();
+                $discount->amount = $shares[$index];
+                $discount->promotion = $source['promotion'];
+
+                $discounts[] = $discount;
+            }
+        }
+
+        // What the discounts cannot take goes on the last products, as the Mollie module for PrestaShop does.
+        $residual = $linesAmount - $discountsAmount - $total;
+        for ($i = count($productLines) - 1; $i >= 0 && 0 !== $residual; --$i) {
+            $line = $productLines[$i];
+            $lineDiscount = (int) ($line->discountAmount ?? 0);
+            $taken = min($residual, (int) $line->unitAmount * (int) $line->quantity - $lineDiscount);
+            $line->discountAmount = $lineDiscount + $taken;
+            if ($line->discountAmount < 0) {
+                $raise = (int) ceil(-$line->discountAmount / max((int) $line->quantity, 1));
+                $line->unitAmount += $raise;
+                $line->discountAmount += $raise * $line->quantity;
+            }
+            $residual -= $taken;
+        }
+
+        return [$lines, $discounts];
+    }
+
+    // WooCommerce keys the cart fees by their sanitized name and refuses two with the same one, and the order keeps only the name.
+    private static function getFeeLineId(string $name): string
+    {
+        return mb_substr('fee_'.sanitize_title($name), 0, 100);
+    }
+
+    private static function getFeePromotion(string $name): PaymentDiscountPromotion
+    {
+        $promotion = new PaymentDiscountPromotion();
+        $promotion->externalId = self::getFeeLineId($name);
+        $promotion->name = mb_substr($name, 0, 100);
+
+        return $promotion;
+    }
+
+    // Creation and confirmation describe a coupon alike, so one added in the admin shows on the Payment as one of the checkout.
+    private static function getCouponPromotion(string $code): PaymentDiscountPromotion
+    {
+        $coupon = new WC_Coupon($code);
+        $promotion = new PaymentDiscountPromotion();
+        $promotion->externalId = mb_substr('coupon_'.wc_format_coupon_code($code), 0, 100);
+        // The Checkout shows the code next to the name, so the name is the description, or a label rather than the code twice.
+        $promotion->name = mb_substr('' !== trim($coupon->get_description()) ? $coupon->get_description() : __('Discount code', 'voucherly'), 0, 100);
+        $promotion->code = mb_substr(wc_format_coupon_code($code), 0, 100);
+
+        return $promotion;
+    }
+
+    /**
+     * @param array<int|string, float> $amounts
+     *
+     * @return array<int|string, int>
+     */
+    private static function splitInCents(array $amounts, int $total): array
+    {
+        // Largest remainder: each amount is cut to the cent and the cents left go to the largest fractions, so the parts add up to the total.
+        $cents = [];
+        $fractions = [];
+        foreach ($amounts as $key => $amount) {
+            // Rounded first, so that the 802.99999 of 8.03 * 100 stays 803.
+            $exact = round($amount, 4);
+            $cents[$key] = (int) floor($exact);
+            $fractions[$key] = $exact - $cents[$key];
+        }
+
+        arsort($fractions);
+        $left = $total - array_sum($cents);
+        foreach (array_keys($fractions) as $key) {
+            if ($left <= 0) {
+                break;
+            }
+            ++$cents[$key];
+            --$left;
+        }
+
+        return $cents;
     }
 
     private function calculateTaxRate(float $taxAmount, float $netAmount)
