@@ -97,6 +97,13 @@ function voucherly_init()
         });
     }
 
+    // Classic and block checkout both create the order lines through WC_Checkout::create_order_line_items().
+    add_action('woocommerce_checkout_create_order_line_item', 'voucherly_checkout_create_order_line_item', 10, 2);
+    function voucherly_checkout_create_order_line_item($item, $cartItemKey)
+    {
+        $item->update_meta_data(Voucherly::LINE_ID_META, (string) $cartItemKey);
+    }
+
     add_action('woocommerce_order_status_changed', 'voucherly_order_status_changed', 10, 4);
     function voucherly_order_status_changed($orderId, $from, $to, $order)
     {

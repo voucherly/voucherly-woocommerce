@@ -1,8 +1,11 @@
 <?php
 
+use VoucherlyApi\Enum\LineOrigin;
 use VoucherlyApi\Enum\LineType;
+use VoucherlyApi\Enum\PaymentInclude;
 use VoucherlyApi\Enum\PaymentMode;
 use VoucherlyApi\Enum\PaymentStatus;
+use VoucherlyApi\Enum\RefundMode;
 use VoucherlyApi\Exception\ApiException;
 use VoucherlyApi\Model\Payment;
 use VoucherlyApi\Model\PaymentAddress;
@@ -10,6 +13,9 @@ use VoucherlyApi\Model\PaymentBillingDetails;
 use VoucherlyApi\Model\PaymentCheckout;
 use VoucherlyApi\Model\PaymentContactDetails;
 use VoucherlyApi\Model\PaymentMethod;
+use VoucherlyApi\Request\ConfirmPaymentRequest;
+use VoucherlyApi\Request\ConfirmPaymentRequestLine;
+use VoucherlyApi\Request\ConfirmPaymentRequestLineProduct;
 use VoucherlyApi\Request\CreatePaymentRequest;
 use VoucherlyApi\Request\CreatePaymentRequestCompany;
 use VoucherlyApi\Request\CreatePaymentRequestCustomer;
@@ -18,6 +24,7 @@ use VoucherlyApi\Request\ListCustomerPaymentMethodParams;
 use VoucherlyApi\Request\PaymentDiscountRequest;
 use VoucherlyApi\Request\PaymentLineRequest;
 use VoucherlyApi\Request\PaymentLineRequestProduct;
+use VoucherlyApi\Request\RetrievePaymentParams;
 use VoucherlyApi\Request\UpdatePaymentRequest;
 use VoucherlyApi\Request\UpdatePaymentRequestCustomer;
 use VoucherlyApi\VoucherlyClient;
@@ -45,8 +52,11 @@ class voucherly extends WC_Payment_Gateway
 
     public const CONFIRM_ON_PAYMENT = 'payment';
 
-    // A payment cannot be confirmed by an order that is not going to be delivered.
-    private const NON_CONFIRMING_ORDER_STATUSES = ['wc-pending', 'wc-failed', 'wc-cancelled', 'wc-refunded', 'wc-checkout-draft'];
+    // The cart item key sent as the externalId of the Payment line, kept on the order line to pair the two at confirmation.
+    public const LINE_ID_META = '_voucherly_line_id';
+
+    // A payment cannot be confirmed by an order that is not going to be delivered, nor by on-hold, where a paid order waits for its confirmation.
+    private const NON_CONFIRMING_ORDER_STATUSES = ['wc-pending', 'wc-failed', 'wc-cancelled', 'wc-refunded', 'wc-checkout-draft', 'wc-on-hold'];
 
     private const DASHBOARD_URL = 'https://dashboard.voucherly.it';
 
@@ -172,7 +182,7 @@ class voucherly extends WC_Payment_Gateway
                 'type' => 'select',
                 'default' => '',
                 'options' => ['' => '', self::CONFIRM_ON_PAYMENT => __('On payment', 'voucherly')] + $this->getConfirmingOrderStatuses(),
-                'description' => __('Leave empty to follow the auto-confirm set on the Voucherly Dashboard. With "On payment" Voucherly confirms the payment as soon as the customer pays. With an order status the payment is confirmed when the order reaches that status, and an order cancelled before cancels the payment and refunds what was already charged. A card authorization expires after a few days: a payment confirmed later is not collected.', 'voucherly'),
+                'description' => __('Leave empty to follow the auto-confirm set on the Voucherly Dashboard. With "On payment" Voucherly confirms the payment as soon as the customer pays. With an order status the payment is confirmed when the order reaches that status, and an order cancelled before cancels the payment and refunds what was already charged. Until then the paid order stays on hold, where it can be edited: the products removed and the quantities lowered are not charged. A card authorization expires after a few days: a payment confirmed later is not collected.', 'voucherly'),
             ],
             'title' => [
                 'title' => __('Title', 'voucherly'),
@@ -492,13 +502,15 @@ class voucherly extends WC_Payment_Gateway
 
                 $order = new WC_Order($orderId);
 
-                if (!$order->has_status(wc_get_is_paid_statuses())) {
-                    $order->payment_complete($paymentId);
+                $settled = $order->get_transaction_id() === $paymentId && $order->has_status(array_merge(wc_get_is_paid_statuses(), ['on-hold']));
+
+                if (!$settled && !$order->has_status(wc_get_is_paid_statuses())) {
+                    $this->completeOrderPayment($order, $payment);
                     $response = [
                         'ok' => true,
                         'orderId' => $orderId,
                     ];
-                } elseif ($order->get_transaction_id() === $paymentId) {
+                } elseif ($settled) {
                     $response = [
                         'ok' => true,
                         'orderId' => $orderId,
@@ -1823,11 +1835,37 @@ class voucherly extends WC_Payment_Gateway
         return array_diff_key(wc_get_order_statuses(), array_flip(self::NON_CONFIRMING_ORDER_STATUSES));
     }
 
+    // As Stripe does when it does not capture at once, a payment waiting for its confirmation status leaves the order on hold, where WooCommerce lets the merchant edit it.
+    // WooCommerce reduces the stock when the order goes on hold, as when it is paid.
+    private function completeOrderPayment(WC_Order $order, Payment $payment)
+    {
+        $confirmPayment = $this->get_option('confirmPayment');
+        if ('' === $confirmPayment || self::CONFIRM_ON_PAYMENT === $confirmPayment || PaymentStatus::CONFIRMED === $payment->status) {
+            $order->payment_complete($payment->id);
+
+            return;
+        }
+
+        $order->set_transaction_id($payment->id);
+        $order->update_status('on-hold', __('Voucherly payment authorized. It is confirmed when the order reaches the status chosen in the Voucherly settings: before then, edit the order to remove the products not delivered.', 'voucherly'));
+    }
+
     // A failed confirmation does not stop the status change: the merchant sees the note and settles the payment on the Voucherly Dashboard.
     private function confirmOrderPayment(WC_Order $order)
     {
+        $paymentId = $order->get_transaction_id();
+        $request = null;
+
         try {
-            $payment = $this->getVoucherlyClient()->payments->confirm($order->get_transaction_id());
+            $params = new RetrievePaymentParams();
+            $params->include = [PaymentInclude::LINES];
+            $payment = $this->getVoucherlyClient()->payments->retrieve($paymentId, $params);
+            if (PaymentStatus::CONFIRMED === $payment->status) {
+                return;
+            }
+
+            $request = $this->getDeliveredLinesRequest($order, $payment);
+            $payment = $this->getVoucherlyClient()->payments->confirm($paymentId, $request);
             $error = PaymentStatus::CONFIRMED === $payment->status ? null : 'Payment status '.$payment->status;
         } catch (ApiException $e) {
             if ('ALREADY_CONFIRMED' === $e->getErrorCode()) {
@@ -1838,8 +1876,22 @@ class voucherly extends WC_Payment_Gateway
             $error = $e->getMessage();
         }
 
-        if (null === $error) {
+        if (null === $error && null === $request) {
             $order->add_order_note(__('Voucherly payment confirmed.', 'voucherly'));
+
+            return;
+        }
+
+        if (null === $error) {
+            // A voucher is captured at payment, so a confirmation below it refunds the difference: the confirmed amount still counts it.
+            $refundedAmount = (int) $payment->refundedAmount;
+            // translators: %s is replaced with the amount charged
+            $note = sprintf(__('Voucherly payment confirmed for the products delivered: %s charged.', 'voucherly'), $this->formatAmount((int) $payment->confirmedAmount - $refundedAmount));
+            if ($refundedAmount > 0) {
+                // translators: %s is replaced with the amount refunded
+                $note .= ' '.sprintf(__('%s already charged is refunded.', 'voucherly'), $this->formatAmount($refundedAmount));
+            }
+            $order->add_order_note($note);
 
             return;
         }
@@ -1847,6 +1899,87 @@ class voucherly extends WC_Payment_Gateway
         $this->logError('Order id - '.$order->get_id().' - Could not confirm the payment: '.$error);
         // translators: %s is replaced with the error returned by Voucherly or with the status of the payment
         $order->add_order_note(sprintf(__('Voucherly could not confirm the payment: %s', 'voucherly'), $error));
+    }
+
+    // Voucherly takes back every line of the Payment with the quantity delivered, so a product removed from the order goes with 0.
+    // A product line is paired by its externalId, the cart item key kept on the order line; shipping, and orders placed before the key was sent, by product.externalId in order, as Voucherly pairs lines of the same product.
+    // Null when the order still matches the Payment, so an unchanged order is confirmed in full as before.
+    private function getDeliveredLinesRequest(WC_Order $order, Payment $payment): ?ConfirmPaymentRequest
+    {
+        $itemsByLineId = [];
+        $itemsByProduct = [];
+        foreach ($order->get_items() as $item) {
+            $lineId = (string) $item->get_meta(self::LINE_ID_META);
+            if ('' !== $lineId) {
+                $itemsByLineId[$lineId] = $item;
+            } else {
+                $itemsByProduct[(string) ($item->get_variation_id() ?: $item->get_product_id())][] = $item;
+            }
+        }
+        foreach ($order->get_items('shipping') as $item) {
+            $rateId = $item->get_instance_id() ? $item->get_method_id().':'.$item->get_instance_id() : $item->get_method_id();
+            $itemsByProduct['shipping_'.$rateId][] = $item;
+        }
+
+        $quantityOf = static function ($item): int {
+            return $item instanceof WC_Order_Item_Product ? (int) $item->get_quantity() : 1;
+        };
+
+        $lines = [];
+        $changed = false;
+        foreach ($payment->lines ?? [] as $paymentLine) {
+            if (LineType::PREAUTHORIZATION_MARGIN === $paymentLine->lineType) {
+                continue;
+            }
+
+            $quantity = $paymentLine->quantity;
+            $key = (string) $paymentLine->productExternalId1;
+            if (null !== $paymentLine->externalId) {
+                $quantity = isset($itemsByLineId[$paymentLine->externalId]) ? $quantityOf($itemsByLineId[$paymentLine->externalId]) : 0;
+                unset($itemsByLineId[$paymentLine->externalId]);
+            } elseif ('' !== $key && LineOrigin::STANDARD === ($paymentLine->origin ?? LineOrigin::STANDARD)) {
+                $quantity = [] !== ($itemsByProduct[$key] ?? []) ? $quantityOf(array_shift($itemsByProduct[$key])) : 0;
+            }
+            $changed = $changed || $quantity !== $paymentLine->quantity;
+
+            $line = new ConfirmPaymentRequestLine();
+            $line->quantity = $quantity;
+            if (null !== $paymentLine->externalId) {
+                $line->externalId = $paymentLine->externalId;
+            } elseif (null !== $paymentLine->productId) {
+                $line->productId = $paymentLine->productId;
+            } else {
+                $line->product = new ConfirmPaymentRequestLineProduct();
+                if ('' !== $key) {
+                    $line->product->externalId = $key;
+                } else {
+                    $line->product->name = $paymentLine->productName;
+                    $line->product->variant = $paymentLine->productVariant;
+                }
+            }
+            $lines[] = $line;
+        }
+
+        $added = [];
+        foreach (array_merge(array_values($itemsByLineId), ...array_values($itemsByProduct)) as $item) {
+            if (0 < $quantityOf($item)) {
+                $added[] = $item->get_name();
+            }
+        }
+        if ([] !== $added) {
+            // translators: %s is replaced with the names of the products or shipping methods
+            throw new Exception(sprintf(__('the order has products the Voucherly payment does not have (%s)', 'voucherly'), implode(', ', $added)));
+        }
+
+        if (!$changed) {
+            return null;
+        }
+
+        $request = new ConfirmPaymentRequest();
+        $request->lines = $lines;
+        $request->refundMode = RefundMode::GATEWAY_OR_CREDIT;
+
+        return $request;
     }
 
     // Refund, not void: void takes only a Requested Payment, while refund releases the uncaptured authorizations of a Paid one and gives back what is already captured, such as meal vouchers.
@@ -2205,6 +2338,7 @@ class voucherly extends WC_Payment_Gateway
             $unitDiscountedAmount = (int) round($unitDiscountedPrice * 100);
 
             $line = new PaymentLineRequest();
+            $line->externalId = (string) $key;
             $line->quantity = (int) $item['quantity'];
             $line->unitAmount = max((int) round($unitPrice * 100), $unitDiscountedAmount);
             $line->unitDiscountAmount = $line->unitAmount - $unitDiscountedAmount;
