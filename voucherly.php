@@ -631,7 +631,7 @@ class voucherly extends WC_Payment_Gateway
             return false;
         }
 
-        // The component rows take the place of the single Voucherly row, except on the order-pay page, which has no cart to build the Payment from.
+        // The component rows take the place of the single Voucherly row, except on the order-pay page, which keeps the hosted checkout (Francesco, 2026-12-22).
         if ([] !== self::getComponentRows() && !is_checkout_pay_page()) {
             return false;
         }
@@ -2439,94 +2439,83 @@ class voucherly extends WC_Payment_Gateway
      */
     private function getPaymentLinesAndDiscounts(?WC_Order $order): array
     {
+        // The order-pay page pays an order the cart knows nothing about, so an existing order is the source, and the cart only for the component's Payment, created before the order.
+        $source = null === $order ? $this->getCartPaymentSource() : $this->getOrderPaymentSource($order);
+
         $lines = [];
         $productLines = [];
 
-        $items = WC()->cart->get_cart();
+        $items = $source['products'];
 
         // WooCommerce rounds the tax of each line or only the subtotal (woocommerce_tax_round_at_subtotal), so each line carries its own subtotal, and with rounding at subtotal the cents go where the largest fractions are.
         $lineAmounts = self::splitInCents(
             array_map(static function (array $item): float {
-                return ((float) $item['line_subtotal'] + (float) $item['line_subtotal_tax']) * 100;
+                return $item['subtotal'] * 100;
             }, $items),
-            (int) round(array_sum(array_map(static function (array $item): float {
-                return (float) $item['line_subtotal'] + (float) $item['line_subtotal_tax'];
-            }, $items)) * 100)
+            (int) round(array_sum(array_column($items, 'subtotal')) * 100)
         );
 
-        foreach ($items as $key => $item) {
-            $product = $item['data'];
+        foreach ($items as $index => $item) {
+            $product = $item['product'];
 
             $lineProduct = new PaymentLineRequestProduct();
-            $lineProduct->externalId = (string) $product->get_id();
-            $lineProduct->name = $product->get_title();
-            $lineProduct->variant = wc_get_formatted_cart_item_data($item, true);
-            $lineProduct->image = (string) wp_get_attachment_image_url(get_post_thumbnail_id($item['product_id']), 'full');
+            $lineProduct->externalId = (string) $item['productExternalId'];
+            $lineProduct->name = $product ? $product->get_title() : $item['name'];
+            $lineProduct->variant = $item['variant'];
+            $lineProduct->image = (string) wp_get_attachment_image_url(get_post_thumbnail_id($item['productId']), 'full');
 
-            $regularPrice = '' !== $product->get_regular_price() ? $product->get_regular_price() : $product->get_price();
+            $unitPrice = 0.0;
+            if ($product) {
+                $regularPrice = '' !== $product->get_regular_price() ? $product->get_regular_price() : $product->get_price();
 
-            // The catalogue price includes tax as the line does, otherwise a shop with prices entered excluding tax sends a negative discount, which Voucherly refuses.
-            $unitPrice = $product->is_taxable() ? wc_get_price_including_tax($product, ['price' => $regularPrice]) : $regularPrice;
+                // The catalogue price includes tax as the line does, otherwise a shop with prices entered excluding tax sends a negative discount, which Voucherly refuses.
+                $unitPrice = $product->is_taxable() ? wc_get_price_including_tax($product, ['price' => $regularPrice]) : $regularPrice;
+            }
 
             $line = new PaymentLineRequest();
-            $line->externalId = (string) $key;
-            $line->quantity = (int) $item['quantity'];
+            if (null !== $item['lineId']) {
+                $line->externalId = $item['lineId'];
+            }
+            $line->quantity = $item['quantity'];
             // The discount is on the whole line, so a line total the quantity does not divide is charged to the cent; Voucherly prorates it when a confirmation lowers the quantity.
             // Voucherly refuses a negative discount, so a price above the catalogue one is charged as it is.
-            $line->unitAmount = max((int) round((float) $unitPrice * 100), (int) ceil($lineAmounts[$key] / max($line->quantity, 1)));
-            $line->discountAmount = $line->unitAmount * $line->quantity - $lineAmounts[$key];
+            $line->unitAmount = max((int) round((float) $unitPrice * 100), (int) ceil($lineAmounts[$index] / max($line->quantity, 1)));
+            $line->discountAmount = $line->unitAmount * $line->quantity - $lineAmounts[$index];
 
-            $lineProduct->lineType = $this->isFoodProduct($item['product_id']) ? LineType::FOOD : LineType::NON_FOOD;
+            $lineProduct->lineType = $this->isFoodProduct($item['productId']) ? LineType::FOOD : LineType::NON_FOOD;
 
-            $lineProduct->taxRate = $this->calculateTaxRate($item['line_tax'], $item['line_total']);
+            $lineProduct->taxRate = $this->calculateTaxRate($item['tax'], $item['net']);
 
             $line->product = $lineProduct;
 
             // Anything but a PaymentLineRequest returned by the filter is ignored, so a faulty extension cannot break the payment.
-            $filteredLine = apply_filters('voucherly_payment_line', $line, $item, $order);
+            $filteredLine = apply_filters('voucherly_payment_line', $line, $item['item'], $order);
             $line = $filteredLine instanceof PaymentLineRequest ? $filteredLine : $line;
             $lines[] = $line;
             $productLines[] = $line;
         }
 
-        $chosen_shipping_methods = WC()->session->get('chosen_shipping_methods');
+        foreach ($source['shipping'] as $shippingItem) {
+            $shippingProduct = new PaymentLineRequestProduct();
+            $shippingProduct->externalId = 'shipping_'.$shippingItem['rateId'];
+            $shippingProduct->name = $shippingItem['name'];
+            $shippingProduct->lineType = 'yes' === $this->get_option('shippingAsFood') ? LineType::FOOD : LineType::SHIPPING;
+            $shippingProduct->taxRate = $this->calculateTaxRate($shippingItem['tax'], $shippingItem['net']);
 
-        foreach (WC()->shipping()->get_packages() as $package_key => $package) {
-            if (!isset($package['rates']) && empty($package['rates'])) {
-                continue;
-            }
-            // Get the chosen shipping method for this package
-            $chosen_method_id = isset($chosen_shipping_methods[$package_key])
-                ? $chosen_shipping_methods[$package_key]
-                : '';
+            $shipping = new PaymentLineRequest();
+            $shipping->unitAmount = round(($shippingItem['tax'] + $shippingItem['net']) * 100);
+            $shipping->quantity = 1;
+            $shipping->product = $shippingProduct;
 
-            if ($chosen_method_id && isset($package['rates'][$chosen_method_id])) {
-                $shipping_method = $package['rates'][$chosen_method_id];
-
-                $shippingTaxAmount = $shipping_method->get_shipping_tax();
-                $shippingNetAmount = $shipping_method->get_cost();
-
-                $shippingProduct = new PaymentLineRequestProduct();
-                $shippingProduct->externalId = 'shipping_'.$shipping_method->get_id();
-                $shippingProduct->name = $shipping_method->get_label();
-                $shippingProduct->lineType = 'yes' === $this->get_option('shippingAsFood') ? LineType::FOOD : LineType::SHIPPING;
-                $shippingProduct->taxRate = $this->calculateTaxRate($shippingTaxAmount, $shippingNetAmount);
-
-                $shipping = new PaymentLineRequest();
-                $shipping->unitAmount = round(($shippingTaxAmount + $shippingNetAmount) * 100);
-                $shipping->quantity = 1;
-                $shipping->product = $shippingProduct;
-
-                $lines[] = $shipping;
-            }
+            $lines[] = $shipping;
         }
 
         // A negative fee is a discount, so it goes among the coupons.
         $discountSources = [];
-        foreach (WC()->cart->get_fees() as $fee) {
-            $feeAmount = (float) $fee->total + (float) $fee->tax;
+        foreach ($source['fees'] as $fee) {
+            $feeAmount = $fee['net'] + $fee['tax'];
             if ($feeAmount < 0) {
-                $discountSources[] = ['promotion' => self::getFeePromotion((string) $fee->name), 'amount' => -$feeAmount];
+                $discountSources[] = ['promotion' => self::getFeePromotion($fee['name']), 'amount' => -$feeAmount];
 
                 continue;
             }
@@ -2535,12 +2524,12 @@ class voucherly extends WC_Payment_Gateway
             }
 
             $feeProduct = new PaymentLineRequestProduct();
-            $feeProduct->name = (string) $fee->name;
+            $feeProduct->name = $fee['name'];
             $feeProduct->lineType = LineType::ADDITIONAL_CHARGE;
-            $feeProduct->taxRate = $this->calculateTaxRate((float) $fee->tax, (float) $fee->total);
+            $feeProduct->taxRate = $this->calculateTaxRate($fee['tax'], $fee['net']);
 
             $feeLine = new PaymentLineRequest();
-            $feeLine->externalId = self::getFeeLineId((string) $fee->name);
+            $feeLine->externalId = self::getFeeLineId($fee['name']);
             $feeLine->unitAmount = (int) round($feeAmount * 100);
             $feeLine->quantity = 1;
             $feeLine->product = $feeProduct;
@@ -2548,17 +2537,16 @@ class voucherly extends WC_Payment_Gateway
             $lines[] = $feeLine;
         }
 
-        // The Payment adds up to the cart total to the cent, so the customer pays what the order says.
-        $total = (int) round((float) WC()->cart->get_total('edit') * 100);
+        // The Payment adds up to the total to the cent, so the customer pays what the order says.
+        $total = (int) round($source['total'] * 100);
         $linesAmount = 0;
         foreach ($lines as $line) {
             $linesAmount += (int) $line->unitAmount * (int) $line->quantity - (int) ($line->discountAmount ?? 0);
         }
 
-        foreach (WC()->cart->get_applied_coupons() as $code) {
-            $amount = (float) WC()->cart->get_coupon_discount_amount($code, false);
+        foreach ($source['coupons'] as $code => $amount) {
             if ($amount > 0) {
-                $discountSources[] = ['promotion' => self::getCouponPromotion($code), 'amount' => $amount];
+                $discountSources[] = ['promotion' => self::getCouponPromotion((string) $code), 'amount' => $amount];
             }
         }
 
@@ -2596,6 +2584,118 @@ class voucherly extends WC_Payment_Gateway
         }
 
         return [$lines, $discounts];
+    }
+
+    private function getCartPaymentSource(): array
+    {
+        $products = [];
+        foreach (WC()->cart->get_cart() as $key => $item) {
+            $product = $item['data'];
+            $products[] = [
+                'item' => $item,
+                'product' => $product,
+                'productId' => (int) $item['product_id'],
+                'productExternalId' => $product->get_id(),
+                'lineId' => (string) $key,
+                'name' => $product->get_title(),
+                'variant' => wc_get_formatted_cart_item_data($item, true),
+                'quantity' => (int) $item['quantity'],
+                'subtotal' => (float) $item['line_subtotal'] + (float) $item['line_subtotal_tax'],
+                'net' => (float) $item['line_total'],
+                'tax' => (float) $item['line_tax'],
+            ];
+        }
+
+        $shipping = [];
+        $chosenMethods = WC()->session->get('chosen_shipping_methods');
+        foreach (WC()->shipping()->get_packages() as $packageKey => $package) {
+            $rateId = $chosenMethods[$packageKey] ?? '';
+            if ('' === $rateId || !isset($package['rates'][$rateId])) {
+                continue;
+            }
+
+            $rate = $package['rates'][$rateId];
+            $shipping[] = [
+                'rateId' => $rate->get_id(),
+                'name' => $rate->get_label(),
+                'net' => (float) $rate->get_cost(),
+                'tax' => (float) $rate->get_shipping_tax(),
+            ];
+        }
+
+        $fees = [];
+        foreach (WC()->cart->get_fees() as $fee) {
+            $fees[] = ['name' => (string) $fee->name, 'net' => (float) $fee->total, 'tax' => (float) $fee->tax];
+        }
+
+        $coupons = [];
+        foreach (WC()->cart->get_applied_coupons() as $code) {
+            $coupons[$code] = (float) WC()->cart->get_coupon_discount_amount($code, false);
+        }
+
+        return [
+            'products' => $products,
+            'shipping' => $shipping,
+            'fees' => $fees,
+            'coupons' => $coupons,
+            'total' => (float) WC()->cart->get_total('edit'),
+        ];
+    }
+
+    // An order placed at checkout keeps the cart item key on its lines; one created in the admin has none, and the confirmation pairs its lines by product.
+    private function getOrderPaymentSource(WC_Order $order): array
+    {
+        $products = [];
+        foreach ($order->get_items() as $item) {
+            $product = $item->get_product();
+            $lineId = (string) $item->get_meta(self::LINE_ID_META);
+            $variant = [];
+            foreach ($item->get_formatted_meta_data() as $meta) {
+                $variant[] = $meta->display_key.': '.trim(wp_strip_all_tags($meta->display_value));
+            }
+
+            $products[] = [
+                'item' => $item,
+                'product' => $product ?: null,
+                'productId' => $item->get_product_id(),
+                'productExternalId' => $item->get_variation_id() ?: $item->get_product_id(),
+                'lineId' => '' !== $lineId ? $lineId : null,
+                'name' => $item->get_name(),
+                'variant' => implode("\n", $variant),
+                'quantity' => (int) $item->get_quantity(),
+                'subtotal' => (float) $item->get_subtotal() + (float) $item->get_subtotal_tax(),
+                'net' => (float) $item->get_total(),
+                'tax' => (float) $item->get_total_tax(),
+            ];
+        }
+
+        $shipping = [];
+        foreach ($order->get_items('shipping') as $item) {
+            $shipping[] = [
+                'rateId' => $item->get_instance_id() ? $item->get_method_id().':'.$item->get_instance_id() : $item->get_method_id(),
+                'name' => $item->get_name(),
+                'net' => (float) $item->get_total(),
+                'tax' => (float) $item->get_total_tax(),
+            ];
+        }
+
+        $fees = [];
+        foreach ($order->get_items('fee') as $item) {
+            $fees[] = ['name' => $item->get_name(), 'net' => (float) $item->get_total(), 'tax' => (float) $item->get_total_tax()];
+        }
+
+        $coupons = [];
+        foreach ($order->get_items('coupon') as $item) {
+            $coupons[$item->get_code()] = (float) $item->get_discount() + (float) $item->get_discount_tax();
+        }
+
+        return [
+            'products' => $products,
+            'shipping' => $shipping,
+            'fees' => $fees,
+            'coupons' => $coupons,
+            'total' => (float) $order->get_total(),
+        ];
     }
 
     // WooCommerce keys the cart fees by their sanitized name and refuses two with the same one, and the order keeps only the name.

@@ -60,7 +60,7 @@ The service is provided by Voucherly: [Terms of Service](https://legal.voucherly
 
 = Can another plugin change the order lines sent to Voucherly? =
 
-Yes, through the `voucherly_payment_line` filter. It receives the `VoucherlyApi\Request\PaymentLineRequest` of each cart item, the cart item and the order, and must return a `PaymentLineRequest`; any other value is ignored. With Voucherly components the payment is created before the order exists, so the order is `null`. For example, to send a product as non-food:
+Yes, through the `voucherly_payment_line` filter. It receives the `VoucherlyApi\Request\PaymentLineRequest` of each product, the item and the order, and must return a `PaymentLineRequest`; any other value is ignored. With Voucherly components the payment is created before the order exists, so the item is the cart item and the order is `null`; with the hosted checkout and on the order's payment page the item is the order item, which answers the same keys, such as `$item['product_id']`. For example, to send a product as non-food:
 
 `add_filter('voucherly_payment_line', function ($line, $item, $order) {
     if (123 === $item['product_id']) {
