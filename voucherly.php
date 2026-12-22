@@ -21,6 +21,7 @@ use VoucherlyApi\Request\CreatePaymentRequestCompany;
 use VoucherlyApi\Request\CreatePaymentRequestCustomer;
 use VoucherlyApi\Request\CreatePaymentRequestStore;
 use VoucherlyApi\Request\ListCustomerPaymentMethodParams;
+use VoucherlyApi\Request\PaymentCheckoutRequest;
 use VoucherlyApi\Request\PaymentDiscountRequest;
 use VoucherlyApi\Request\PaymentLineRequest;
 use VoucherlyApi\Request\PaymentLineRequestProduct;
@@ -992,7 +993,7 @@ class voucherly extends WC_Payment_Gateway
         }
 
         try {
-            Voucherly_Invoice_Fields::rememberAvailability(self::createVoucherlyClient($apiKey)->payments->checkout(new CreatePaymentRequest())->invoice);
+            Voucherly_Invoice_Fields::rememberAvailability(self::createVoucherlyClient($apiKey)->payments->checkout(new PaymentCheckoutRequest())->invoice);
         } catch (Exception $e) {
             if (function_exists('wc_get_logger')) {
                 wc_get_logger()->error('Could not read the invoice availability: '.$e->getMessage(), ['source' => 'voucherly']);
@@ -1102,9 +1103,9 @@ class voucherly extends WC_Payment_Gateway
     }
 
     // The body of the session Payment without what Voucherly ignores here, and with the configuration of the rows and the day the prepaid quota is counted on, in the shop's timezone.
-    private function getCartCheckoutRequest(): CreatePaymentRequest
+    private function getCartCheckoutRequest(): PaymentCheckoutRequest
     {
-        $request = new CreatePaymentRequest();
+        $request = new PaymentCheckoutRequest();
 
         $store = $this->getPaymentStore(null);
         if ($store instanceof CreatePaymentRequestStore) {
@@ -1822,7 +1823,7 @@ class voucherly extends WC_Payment_Gateway
         }
 
         try {
-            $this->createVoucherlyClient($apiKey)->payments->checkout(new CreatePaymentRequest());
+            $this->createVoucherlyClient($apiKey)->payments->checkout(new PaymentCheckoutRequest());
         } catch (ApiException $e) {
             return 401 !== $e->getStatusCode();
         }
@@ -2082,7 +2083,7 @@ class voucherly extends WC_Payment_Gateway
      */
     private static function fetchCatalog(VoucherlyClient $client, $store): PaymentCheckout
     {
-        $request = new CreatePaymentRequest();
+        $request = new PaymentCheckoutRequest();
         if ($store instanceof CreatePaymentRequestStore) {
             $request->store = $store;
         } elseif (null !== $store) {
