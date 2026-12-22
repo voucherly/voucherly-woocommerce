@@ -1,4 +1,12 @@
 == Changelog ==
+= 1.6.0 =
+* With Voucherly components the checkout shows only the Voucherly methods that can pay the cart, in both the classic and the block checkout: a method below its minimum amount, meal vouchers when nothing left in the cart can be paid with them, and the Voucherly credit or company prepaid allowance the customer cannot use are left out
+* When "Confirm the payment" is an order status, a paid order goes on hold, so the merchant can remove the products missing after picking; the confirmation then charges only the products delivered
+* Coupons and negative fees go to Voucherly with their name and code, shown on the payment page, and the confirmation sends back what each one takes off the delivered order, also for a coupon applied in the admin; positive fees are sent as their own lines
+* The payment matches the order total to the cent also on shops with prices entered excluding tax
+* Fix the order's payment page, which charged the cart instead of the order and failed with an empty cart
+* Update voucherly/voucherly-php-sdk to 2.6.0
+
 = 1.5.1 =
 * Fix the payment refused by Voucherly, in both the hosted checkout and Voucherly components, on shops with prices entered excluding tax
 * Voucherly components are drawn without the box and arrow that WooCommerce and themes such as Astra put around payment methods
